@@ -3,29 +3,31 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Web PDF — Free, Private PDF Editor in Your Browser | Lit By Bit</title>
-<meta name="description" content="Merge, reorder, delete and rotate PDF pages in your browser. Your files never leave your laptop. Free, no account, no upload. By Lit By Bit.">
+<title>Web PDF — Free, private PDF editor in your browser | Bytellia</title>
+<meta name="description" content="Merge, reorder, delete and rotate PDF pages in your browser. Your files never leave your laptop. Free, no account, no upload. By Bytellia.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
-:root{--bg:#0f172a;--card:#1e293b;--text:#f1f5f9;--muted:#94a3b8;--accent:#f59e0b;--accent2:#22c55e;--line:#334155}
-*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif;background:var(--bg);color:var(--text)}
-a{color:#fbbf24}.wrap{max-width:1080px;margin:0 auto;padding:24px 18px 60px}
+:root{--bg:#0A0A0A;--card:#171717;--text:#FAFAF9;--muted:#A3A3A3;--accent:#A3E635;--accent2:#A3E635;--line:#262626;--on-accent:#0A0A0A}
+*{box-sizing:border-box}body{margin:0;font-family:"Geist","Inter",system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;background:var(--bg);color:var(--text)}
+a{color:#A3E635}.wrap{max-width:1080px;margin:0 auto;padding:24px 18px 60px}
 header{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap}
 .logo{font-weight:800;font-size:22px}.logo span{color:var(--accent)}
 .hero{text-align:center;padding:36px 0 18px}.hero h1{font-size:clamp(32px,6vw,56px);line-height:1.05;margin:10px 0}
 .hero p{color:var(--muted);font-size:18px;max-width:720px;margin:0 auto}
-.badge{display:inline-block;background:#78350f;color:#fde68a;padding:6px 12px;border-radius:999px;font-size:13px;font-weight:700}
+.badge{display:inline-block;background:#A3E635;color:#0A0A0A;padding:6px 12px;border-radius:999px;font-size:13px;font-weight:700}
 .app{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:20px;margin-top:28px}
 .drop{border:2px dashed #64748b;border-radius:12px;padding:36px 18px;text-align:center;cursor:pointer}
-.drop.over{border-color:var(--accent);background:#111827}
+.drop.over{border-color:var(--accent);background:#1F1F1F}
 .drop input{display:none}
-.btn{display:inline-block;background:var(--accent);color:#111827;border:0;border-radius:10px;padding:12px 18px;font-weight:800;cursor:pointer;font-size:15px}
-.btn.secondary{background:#334155;color:#fff}.btn.green{background:var(--accent2);color:#052e16}
+.btn{display:inline-block;background:var(--accent);color:var(--on-accent);border:0;border-radius:10px;padding:12px 18px;font-weight:800;cursor:pointer;font-size:15px}
+.btn.secondary{background:#FAFAF9;color:#0A0A0A}.btn.green{background:var(--accent2);color:var(--on-accent)}
 .btn:disabled{opacity:.5;cursor:not-allowed}
 .btn.small{padding:7px 10px;font-size:13px;border-radius:8px}
 .toolbar{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:16px 0}
 .status{color:var(--muted);font-size:14px}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:14px;margin-top:10px}
-.card{background:#0f172a;border:1px solid var(--line);border-radius:12px;padding:10px;text-align:center}
+.card{background:#0A0A0A;border:1px solid var(--line);border-radius:12px;padding:10px;text-align:center}
 .card canvas{width:100%;height:auto;border-radius:6px;background:#fff}
 .card .label{font-size:12px;color:var(--muted);margin:8px 0;word-break:break-all}
 .card .row{display:flex;gap:6px;justify-content:center;flex-wrap:wrap}
@@ -36,17 +38,17 @@ section h2{font-size:28px;margin:44px 0 10px}section p{color:var(--muted)}
 footer{color:var(--muted);text-align:center;margin-top:48px;font-size:14px}
 details{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;margin:10px 0}
 summary{cursor:pointer;font-weight:700}
-#msg{margin-top:12px;font-size:14px;color:#fde68a;min-height:20px}
+#msg{margin-top:12px;font-size:14px;color:#A3E635;min-height:20px}
 </style>
 </head>
 <body>
 <div class="wrap">
-<header><div class="logo">Lit By Bit <span>• Web PDF</span></div><a href="https://lit-by-bit.vercel.app">← Back to Lit By Bit</a></header>
+<header><div class="logo">bytellia <span>• Web PDF</span></div><a href="https://bytellia.com">← Back to Bytellia</a></header>
 
 <div class="hero">
-<span class="badge">FREE • NO ACCOUNT • NO UPLOAD</span>
+<span class="badge">Free · No account · No upload</span>
 <h1>Your files never<br>leave your laptop.</h1>
-<p>Merge, reorder, delete and rotate PDF pages — right in your browser. A complete free PDF editor, built by Lit By Bit.</p>
+<p>Merge, reorder, delete and rotate PDF pages — right in your browser. A complete free PDF editor, built by Bytellia.</p>
 </div>
 
 <div class="app" id="app">
@@ -84,10 +86,9 @@ summary{cursor:pointer;font-weight:700}
 <h2>FAQ</h2>
 <details><summary>Is my file uploaded?</summary><p>No — ever. Processing happens in your browser.</p></details>
 <details><summary>Is it really free?</summary><p>Yes. Merge, reorder, delete and rotate are free, with no account.</p></details>
-<details><summary>What’s coming next?</summary><p>Split PDF, extract pages, compress PDF, and PDF to image — tell us what you need most.</p></details>
 </section>
 
-<footer>Built by <a href="https://lit-by-bit.vercel.app">Lit By Bit</a>, Bhakkar, Pakistan — We build what people were not able to see before.</footer>
+<footer>Built by <a href="https://bytellia.com">Bytellia</a> in Bhakkar, Pakistan. Small tools, made properly.</footer>
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
@@ -104,6 +105,7 @@ const msgEl = document.getElementById('msg');
 const dlBtn = document.getElementById('downloadBtn');
 
 function say(t){ msgEl.textContent = t || ''; }
+
 drop.addEventListener('click', e => { if(e.target.tagName !== 'BUTTON') input.click(); });
 ['dragover','dragenter'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add('over'); }));
 ['dragleave','drop'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove('over'); }));
