@@ -1,0 +1,29 @@
+{
+  "dependencies": {
+    "@neslinesli93/qpdf-wasm": "0.3.1",
+    "bidi-js": "1.1.0",
+    "harfbuzzjs": "1.6.4",
+    "pdf-lib": "1.17.1",
+    "pdfjs-dist": "6.5.438",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "description": "Bytpaper by Bytellia \u2014 private-by-default, on-device PDF tools",
+  "devDependencies": {
+    "@vitejs/plugin-react": "5.2.0",
+    "vite": "8.4.5",
+    "wrangler": "4.177.0"
+  },
+  "name": "bytpaper",
+  "private": true,
+  "scripts": {
+    "build": "node scripts/fetch-font.mjs && node scripts/copy-pdfjs-assets.mjs && vite build && node scripts/prerender.mjs && node scripts/bundle-report.mjs",
+    "dev": "node scripts/fetch-font.mjs && node scripts/copy-pdfjs-assets.mjs && vite",
+    "licences": "node scripts/licences.mjs",
+    "preview": "vite preview --port 4173",
+    "test": "node --test test/pdfOps.test.mjs test/urduOverlay.test.mjs && npm run test:privacy",
+    "test:privacy": "npm run build && node --test test/privacy.test.mjs"
+  },
+  "type": "module",
+  "version": "0.1.0"
+}
