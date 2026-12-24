@@ -7,7 +7,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { PDFDocument, StandardFonts } from 'pdf-lib';
+import { PDFDocument, StandardFonts, PDFName, PDFDict, PDFArray, PDFNumber } from 'pdf-lib';
 import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { addUrduTextOverlay } from '../src/lib/urduOverlay.js';
 
@@ -139,4 +139,49 @@ test('urdu overlay: invalid input rejected plainly', async () => {
     () => addUrduTextOverlay(base, { text: 'سلام', fontBytes, latinFontBytes: null }), /Latin font/);
   await assert.rejects(
     () => addUrduTextOverlay(base, { pageIndex: 9, text: 'سلام', ...fonts }), /does not exist/);
+});
+
+test('urdu overlay: invisible layer has real widths so touch selection can hit it', async () => {
+  // Regression (Abdul's phone, 2026-12-24): the invisible font originally
+  // had no /Widths and fake glyph names, so poppler/pdfium-class readers
+  // gave every character ~zero width — the line's selection box collapsed
+  // to ~3pt and long-press copy failed, while PDF.js substituted widths
+  // and extraction tests passed. Guard both structure and geometry.
+  const line = 'میرا نام Abdul ہے، نمبر 123';
+  const { bytes } = await addUrduTextOverlay(await makePdf(), {
+    pageIndex: 0, x: 0.9, y: 0.25, text: line, size: 20, ...fonts,
+  });
+  const doc = await PDFDocument.load(bytes);
+  let invFonts = 0;
+  for (const [, obj] of doc.context.enumerateIndirectObjects()) {
+    if (!(obj instanceof PDFDict)) continue;
+    if (obj.get(PDFName.of('Subtype'))?.toString() !== '/Type1') continue;
+    if (!obj.get(PDFName.of('ToUnicode'))) continue;
+    invFonts += 1;
+    const first = obj.get(PDFName.of('FirstChar'))?.asNumber();
+    const last = obj.get(PDFName.of('LastChar'))?.asNumber();
+    const widths = obj.get(PDFName.of('Widths'));
+    assert.ok(widths instanceof PDFArray, 'invisible font declares /Widths');
+    assert.equal(widths.size(), last - first + 1, 'one width per character code');
+    for (let i = 0; i < widths.size(); i++) {
+      assert.ok(widths.get(i) instanceof PDFNumber && widths.get(i).asNumber() > 0,
+        'every character width is positive');
+    }
+    assert.ok(obj.get(PDFName.of('FontDescriptor')), 'invisible font declares /FontDescriptor');
+    const diffs = obj.get(PDFName.of('Encoding'))?.get(PDFName.of('Differences'));
+    const names = [];
+    for (let i = 1; i < diffs.size(); i++) names.push(diffs.get(i).toString());
+    assert.ok(names.every((n) => n === '/space' || /^\/uni[0-9A-F]{4,6}$/.test(n)),
+      `glyph names are uniXXXX, got: ${names.join(' ')}`);
+  }
+  assert.ok(invFonts >= 1, 'found the invisible-layer font');
+
+  // Geometry: the Urdu item must span the visible line (~203pt at 20pt),
+  // not collapse. Pre-fix PDF.js reported 158pt, poppler ~3pt.
+  const pdf = await pdfjs.getDocument({ data: bytes.slice() }).promise;
+  const tc = await (await pdf.getPage(1)).getTextContent();
+  const item = tc.items.find((it) => it.str === line);
+  assert.ok(item, 'Urdu line is one extraction item');
+  assert.ok(item.width > 185 && item.width < 220,
+    `selection geometry spans the line, got width ${item.width}`);
 });

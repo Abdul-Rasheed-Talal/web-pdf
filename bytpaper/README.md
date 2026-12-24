@@ -14,7 +14,7 @@ switch.
 cd ~/workspace/bytpaper
 npm install
 npm run dev        # editor dev server (Vite)
-npm test           # 22 tests: core ops + Urdu overlay + privacy gate (builds dist first for the privacy scan)
+npm test           # 23 tests: core ops + Urdu overlay + privacy gate (builds dist first for the privacy scan)
 npm run build      # production build + prerender + bundle-budget report
 npm run preview    # serve dist/ at http://localhost:4173
 npm run licences   # licence gate (fails on AGPL/GPL direct deps)
@@ -88,7 +88,7 @@ keeping every SEO requirement):
 | Organize: reorder / delete / rotate | ✅ | Keyboard-friendly buttons (drag is a later polish) |
 | Rotate | ✅ | All pages or range, 90/180/270 |
 | Add text overlay (EN) | ✅ | Labelled "add text", not "edit text"; original underneath unchanged |
-| Add text overlay (Urdu/Arabic) | ✅ | HarfBuzz+BiDi+outlines+invisible layer (T04 PASS); Nastaliq joining + digit order correct, PDF.js extraction exact logical; reader copy variance stated in UI; Acrobat/Chrome manual check pending |
+| Add text overlay (Urdu/Arabic) | ✅ | HarfBuzz+BiDi+outlines+invisible layer (T04 PASS); Nastaliq joining + digit order correct, PDF.js extraction exact logical; reader copy variance stated in UI; phone check 2026-12-24: selectable in Google Drive viewer (copy in visual/reversed order), TECNO stock viewer copied English only; Acrobat check pending |
 | Annotate: highlight, sticky note, freehand | ✅ | Highlight/note are real PDF annotations; freehand is flattened (stated) |
 | Fill AcroForm (+ optional flatten) | ✅ | Text/checkbox/dropdown/radio; XFA declared unsupported; PDF JS never executed |
 | Sign (draw/type/upload) + audit JSON | ✅ | Simple signature, honestly labelled; SHA-256 before/after, UTC timestamp, signer name/email as entered; audit embedded as PDF attachment + separate download |
@@ -109,17 +109,18 @@ never silent failure or fake success. Undo stack (10 steps) in the editor.
 
 ## Tests
 
-`npm test` — 22 tests, all passing: 13 core-op tests (merge order/count,
+`npm test` — 23 tests, all passing: 13 core-op tests (merge order/count,
 page-selection parsing + errors, extract/split exactness, organize
 reorder/delete/rotate, rotate range, add-text overlay extraction,
 highlight/note annotation objects, form list/fill/flatten + no-field error,
 sign audit hashes + attachment, **protect/unlock AES-256 roundtrip
 (including "must not open without password" and wrong-password rejection)**,
 corrupt/non-PDF inputs, compress honesty, images→PDF, watermark/numbers);
-7 Urdu overlay tests (mixed line extracts as the exact logical string in
+8 Urdu overlay tests (mixed line extracts as the exact logical string in
 PDF.js, pure Urdu, phone/parentheses, spike corpus lines, wrapping +
 colour + rotation, second-overlay resource merge, missing-glyph warning,
-invalid input); 2 privacy-gate tests (source + built dist). `npm test`
+invalid input, invisible-layer real widths so touch selection can hit it);
+2 privacy-gate tests (source + built dist). `npm test`
 runs the unit tests, then `test:privacy` rebuilds and scans `dist/`.
 
 ## Licences (all deps checked, `npm run licences`)
@@ -145,11 +146,14 @@ grep), and must stay that way. See `THIRD_PARTY_NOTICES.md`.
 
 ## Known gaps / next steps
 
-1. Urdu overlay: spike recipe integrated and PDF.js-verified, but do not
-   market copy/search as identical in every reader until Acrobat/Chrome/
-   Foxit/Android manual copy checks pass (poppler already known to reverse
-   RTL words on copy). Larger mixed-direction corpus (URLs, currency, %,
-   Sindhi/Pashto, Quranic marks) still needed before broad RTL claims.
+1. Urdu overlay: renders correctly and is selectable/searchable, but do
+   not market copy order as correct in every reader. Phone evidence
+   2026-12-24: Google Drive viewer selects the layer but copies Urdu in
+   visual (reversed) order; TECNO stock viewer copied English only;
+   poppler reverses RTL words; PDF.js extraction is exact logical;
+   Acrobat/Foxit checks still pending. Larger mixed-direction corpus
+   (URLs, currency, %, Sindhi/Pashto, Quranic marks) still needed before
+   broad RTL claims.
 2. Geist font files not bundled (fallback stack); add OFL woff2 self-hosted.
 3. Crop, header/footer/Bates, metadata view/edit UI, IndexedDB recents.
 4. Drag-to-reorder pages; virtualised thumbnail rendering for 500-page docs;

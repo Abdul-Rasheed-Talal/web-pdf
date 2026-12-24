@@ -177,8 +177,26 @@ export async function addUrduTextOverlay(bytes, {
     const baselineY = firstBaseline - i * leading;
     const xLeft = baseDir === 'rtl' ? blockLeft + (blockWidth - layout.width) : blockLeft;
     ops += glyphX.opsFor(layout, { xLeft, baselineY, color: rgb });
+    // Per-character advances (thousandths of an em) from the shaped
+    // carriers, averaged where a character repeats, so the invisible
+    // layer's /Widths place selection boxes on the visible words.
+    const advanceAcc = new Map();
+    for (const g of layout.glyphs) {
+      if (!g.clusterText) continue;
+      const clusterChars = [...g.clusterText];
+      for (const ch of clusterChars) {
+        const acc = advanceAcc.get(ch) ?? { sum: 0, n: 0 };
+        acc.sum += ((g.advance / clusterChars.length) / layout.fontSize) * 1000;
+        acc.n += 1;
+        advanceAcc.set(ch, acc);
+      }
+    }
     const invFont = registerInvisibleSimpleFont(
-      doc, [...new Set([...layout.visualText])], allocFont('BytInv'));
+      doc, [...new Set([...layout.visualText])], allocFont('BytInv'),
+      (ch) => {
+        const acc = advanceAcc.get(ch);
+        return acc ? acc.sum / acc.n : 600;
+      });
     fontAdditions.set(invFont.resourceName, invFont.ref);
     ops += invisibleLineVisualOps(layout, invFont, { xLeft, baselineY });
   });
