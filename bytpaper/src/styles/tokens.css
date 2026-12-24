@@ -1,0 +1,142 @@
+/* ==========================================================================
+   Bytellia design tokens — Direction 2: Signal Ink (chosen 2026-12-18)
+   Monochrome ink/paper with one lime signal. Fonts: Geist Sans (headings +
+   body), Geist Mono (labels/numbers), Noto Nastaliq Urdu (Urdu). All OFL.
+
+   Usage:
+     <html>                       light (default)
+     <html data-theme="dark">     force dark
+     <html data-theme="light">    force light (beats OS preference)
+     no data-theme                follows prefers-color-scheme
+
+   Contrast rule that matters: --signal (#65A30D) on light is 3.0:1 —
+   large text / UI graphics / decoration only, NEVER body text.
+   For lime-family text on light use --signal-text (#3F6212, 6.8:1).
+   On dark, --signal #A3E635 is 13.1:1 and is safe for text.
+   ========================================================================== */
+
+:root {
+  /* --- Colour: light --- */
+  --bg: #FAFAF9;
+  --surface: #FFFFFF;
+  --surface-raised: #FFFFFF;
+  --text: #0A0A0A;            /* 19:1 on --bg */
+  --muted: #525252;           /* 7.5:1 on --bg */
+  --primary: #0A0A0A;         /* primary buttons / key UI */
+  --on-primary: #FAFAF9;      /* text on --primary: 19:1 — buttons MUST use this, never --muted/--text */
+  --signal: #65A30D;          /* 3.0:1 — large/UI/decorative only */
+  --signal-text: #3F6212;     /* 6.8:1 — lime-family text on light */
+  --on-signal: #0A0A0A;       /* ink text on lime fill: 6.4:1 AA (white was 3.1:1 — never) */
+  --border: #E7E5E4;
+  --focus-ring: #3F6212;      /* visible on light; use --signal-text value */
+
+  /* --- Typography --- */
+  --font-sans: "Geist", "Inter", -apple-system, BlinkMacSystemFont,
+    "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, Consolas,
+    monospace;
+  --font-urdu: "Noto Nastaliq Urdu", "Geist", serif;
+
+  /* Type scale (1.25 major third, 16px base) */
+  --text-xs: 0.75rem;         /* 12px — mono labels, captions */
+  --text-sm: 0.875rem;        /* 14px — secondary UI */
+  --text-base: 1rem;          /* 16px — body */
+  --text-lg: 1.125rem;        /* 18px — lead paragraph */
+  --text-xl: 1.25rem;         /* 20px — card titles */
+  --text-2xl: 1.5rem;         /* 24px — section subheads */
+  --text-3xl: 1.875rem;       /* 30px — section heads */
+  --text-4xl: 2.25rem;        /* 36px — page heads */
+  --text-5xl: 3rem;           /* 48px — hero (mobile) */
+  --text-6xl: 3.75rem;        /* 60px — hero (desktop) */
+
+  --leading-tight: 1.1;       /* display / hero */
+  --leading-snug: 1.3;        /* headings */
+  --leading-normal: 1.6;      /* body */
+  --leading-urdu: 2.2;        /* Nastaliq needs tall line-height */
+
+  --tracking-tight: -0.03em;  /* wordmark, display headings */
+  --tracking-normal: 0;
+  --tracking-label: 0.12em;   /* uppercase mono labels */
+
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;     /* wordmark + headings */
+  --weight-bold: 700;         /* sparing; prefer 600 */
+
+  /* --- Spacing (4px base) --- */
+  --space-1: 0.25rem;         /* 4px */
+  --space-2: 0.5rem;          /* 8px */
+  --space-3: 0.75rem;         /* 12px */
+  --space-4: 1rem;            /* 16px */
+  --space-5: 1.25rem;         /* 20px */
+  --space-6: 1.5rem;          /* 24px */
+  --space-8: 2rem;            /* 32px */
+  --space-10: 2.5rem;         /* 40px */
+  --space-12: 3rem;           /* 48px */
+  --space-16: 4rem;           /* 64px */
+  --space-20: 5rem;           /* 80px */
+  --space-24: 6rem;           /* 96px */
+
+  /* --- Radius (echoes logo blocks: small, not pill-soft) --- */
+  --radius-sm: 4px;           /* inputs, chips */
+  --radius-md: 8px;           /* buttons, small cards */
+  --radius-lg: 12px;          /* cards */
+  --radius-xl: 16px;          /* large panels / modals */
+  --radius-full: 999px;       /* avatars, signal dots only */
+
+  /* --- Shadows (light: soft neutral; dark: deeper + border does the work) --- */
+  --shadow-sm: 0 1px 2px rgb(10 10 10 / 0.06);
+  --shadow-md: 0 4px 12px rgb(10 10 10 / 0.08), 0 1px 3px rgb(10 10 10 / 0.06);
+  --shadow-lg: 0 12px 32px rgb(10 10 10 / 0.12), 0 2px 6px rgb(10 10 10 / 0.06);
+
+  /* --- Layout --- */
+  --container: 72rem;         /* 1152px max content width */
+  --container-text: 42rem;    /* 672px readable prose */
+}
+
+/* --- Colour: dark (explicit) --- */
+:root[data-theme="dark"] {
+  --bg: #0A0A0A;
+  --surface: #171717;
+  --surface-raised: #1F1F1F;
+  --text: #FAFAF9;
+  --muted: #A3A3A3;           /* 7.9:1 on --bg */
+  --primary: #FAFAF9;
+  --on-primary: #0A0A0A;      /* text on --primary: 19:1 */
+  --signal: #A3E635;          /* 13.1:1 on --bg — text-safe on dark */
+  --signal-text: #A3E635;
+  --on-signal: #0A0A0A;       /* ink text on lime fill */
+  --border: #262626;
+  --focus-ring: #A3E635;
+  --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.4);
+  --shadow-md: 0 4px 12px rgb(0 0 0 / 0.5), 0 1px 3px rgb(0 0 0 / 0.4);
+  --shadow-lg: 0 12px 32px rgb(0 0 0 / 0.6), 0 2px 6px rgb(0 0 0 / 0.4);
+}
+
+/* --- Colour: dark (OS preference, unless light is forced) --- */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0A0A0A;
+    --surface: #171717;
+    --surface-raised: #1F1F1F;
+    --text: #FAFAF9;
+    --muted: #A3A3A3;
+    --primary: #FAFAF9;
+    --on-primary: #0A0A0A;      /* text on --primary: 19:1 */
+    --signal: #A3E635;
+    --signal-text: #A3E635;
+    --on-signal: #0A0A0A;
+    --border: #262626;
+    --focus-ring: #A3E635;
+    --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.4);
+    --shadow-md: 0 4px 12px rgb(0 0 0 / 0.5), 0 1px 3px rgb(0 0 0 / 0.4);
+    --shadow-lg: 0 12px 32px rgb(0 0 0 / 0.6), 0 2px 6px rgb(0 0 0 / 0.4);
+  }
+}
+
+/* Convenience: tell the browser which scheme form controls/scrollbars use. */
+:root { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) { color-scheme: dark; }
+}

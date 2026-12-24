@@ -1,0 +1,1 @@
+export{i as PDFDocument,l as StandardFonts,dt as rgb}from"./pdflib-Dq_E5h1z.js";

@@ -1,0 +1,16 @@
+{
+  // Bytpaper by Bytellia — static assets Worker on bytpaper.bytellia.com.
+  // pdf.bytellia.com is a separate Worker; its 301 redirect to here is a
+  // later, separately verified step (spec §14.1) — do not add it here.
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "bytpaper",
+  "compatibility_date": "2026-12-23",
+  "routes": [
+    { "pattern": "bytpaper.bytellia.com", "custom_domain": true }
+  ],
+  "assets": {
+    "directory": "./dist",
+    "html_handling": "auto-trailing-slash",
+    "not_found_handling": "404-page"
+  }
+}
