@@ -9,12 +9,14 @@ import {
 } from 'pdf-lib';
 import { ERR, LIMITS, assertPdfHeader, assertSize } from './errors.js';
 
-export async function loadPdf(bytes, { allowEncrypted = false } = {}) {
+export async function loadPdf(bytes, { allowEncrypted = false, updateMetadata = true } = {}) {
+  // updateMetadata:false stops pdf-lib restamping Producer/ModDate on load —
+  // required for honest metadata read/edit/strip (see below).
   assertPdfHeader(bytes);
   assertSize(bytes);
   let doc;
   try {
-    doc = await PDFDocument.load(bytes, { ignoreEncryption: allowEncrypted });
+    doc = await PDFDocument.load(bytes, { ignoreEncryption: allowEncrypted, updateMetadata });
   } catch (e) {
     if (/encrypt/i.test(e.message)) throw ERR.encrypted();
     throw ERR.corrupt(e.message?.slice(0, 120));
@@ -404,4 +406,160 @@ export async function scrubMetadata(bytes) {
   doc.setTitle(''); doc.setAuthor(''); doc.setSubject(''); doc.setKeywords([]);
   doc.setProducer('Bytpaper'); doc.setCreator('Bytpaper');
   return { bytes: await doc.save({ useObjectStreams: true }), removed: before };
+}
+
+/**
+ * Crop pages by setting CropBox AND MediaBox (plus Trim/Bleed/ArtBox when
+ * present) to the cropped rectangle. Honest limit: cropping changes the
+ * visible page box — content outside it is hidden, not deleted, and can
+ * still be extracted by other tools. It is not redaction.
+ * margins are DISPLAY margins (what the reader sees, rotation applied):
+ * unit 'frac' = fraction of displayed width/height, 'pt' = PDF points.
+ * selection: 'all', a range string like "1,3-5", or 0-based index array.
+ */
+export async function cropPages(bytes, { selection = 'all', margins = {}, unit = 'frac' } = {}) {
+  const doc = await loadPdf(bytes);
+  const indices = selection === 'all'
+    ? doc.getPageIndices()
+    : Array.isArray(selection) ? selection : parsePageSelection(selection, doc.getPageCount());
+  if (!indices.length) throw new Error('Choose at least one page to crop.');
+  const m = { top: 0, right: 0, bottom: 0, left: 0, ...margins };
+  for (const [k, v] of Object.entries(m)) {
+    if (!Number.isFinite(v) || v < 0) throw new Error(`Crop margin "${k}" must be zero or more.`);
+    if (unit === 'frac' && v >= 1) throw new Error('Crop margins as a fraction must be under 100% of the page.');
+  }
+  if (m.top + m.bottom === 0 && m.left + m.right === 0) {
+    throw new Error('Set at least one crop margin above zero, or drag an area on the page.');
+  }
+  for (const i of indices) {
+    const page = doc.getPage(i);
+    const box = page.getCropBox();
+    const rotation = ((page.getRotation().angle % 360) + 360) % 360;
+    const swapped = rotation === 90 || rotation === 270;
+    const dispW = swapped ? box.height : box.width;
+    const dispH = swapped ? box.width : box.height;
+    // Display margins in points.
+    const d = unit === 'frac'
+      ? { left: m.left * dispW, right: m.right * dispW, top: m.top * dispH, bottom: m.bottom * dispH }
+      : { ...m };
+    if (dispW - d.left - d.right < 36 || dispH - d.top - d.bottom < 36) {
+      throw new Error(`Those margins leave less than 36pt (about 13mm) of page ${i + 1}. Reduce the margins.`);
+    }
+    // Map display margins to unrotated box insets (L/R/T/B from each edge).
+    let L, R, T, B;
+    if (rotation === 90) { L = d.top; T = d.right; R = d.bottom; B = d.left; }
+    else if (rotation === 180) { L = d.right; R = d.left; T = d.bottom; B = d.top; }
+    else if (rotation === 270) { L = d.bottom; T = d.left; R = d.top; B = d.right; }
+    else { L = d.left; R = d.right; T = d.top; B = d.bottom; }
+    const x = box.x + L;
+    const y = box.y + B;
+    const width = box.width - L - R;
+    const height = box.height - T - B;
+    page.setCropBox(x, y, width, height);
+    page.setMediaBox(x, y, width, height);
+    for (const key of ['TrimBox', 'BleedBox', 'ArtBox']) {
+      if (page.node.lookup(PDFName.of(key))) {
+        page.node.set(PDFName.of(key), doc.context.obj([x, y, x + width, y + height]));
+      }
+    }
+  }
+  return doc.save({ useObjectStreams: true });
+}
+
+function infoDict(doc) {
+  const info = doc.context.trailerInfo?.Info;
+  const dict = info ? doc.context.lookup(info) : null;
+  return dict instanceof PDFDict ? dict : null;
+}
+const hasXmp = (doc) => !!doc.catalog.lookup(PDFName.of('Metadata'));
+
+/** Read document information dictionary + XMP presence. */
+export async function getMetadata(bytes) {
+  const doc = await loadPdf(bytes, { updateMetadata: false });
+  const iso = (d) => (d instanceof Date && !Number.isNaN(d.getTime()) ? d.toISOString() : null);
+  return {
+    title: doc.getTitle() || '',
+    author: doc.getAuthor() || '',
+    subject: doc.getSubject() || '',
+    keywords: doc.getKeywords() ? doc.getKeywords().split(/[,;]\s*/).filter(Boolean) : [],
+    creator: doc.getCreator() || '',
+    producer: doc.getProducer() || '',
+    creationDate: iso(doc.getCreationDate()),
+    modificationDate: iso(doc.getModificationDate()),
+    hasXmp: hasXmp(doc),
+    pageCount: doc.getPageCount(),
+  };
+}
+
+/**
+ * Edit the document information dictionary. Honest XMP limit: pdf-lib does
+ * not rewrite XMP metadata, and some readers prefer XMP over the info
+ * dictionary — so by default an existing XMP packet is REMOVED on save
+ * (removeXmp) and the result says so. Dates: pass ISO string/Date to set,
+ * null/undefined to leave unchanged. Empty text clears that field.
+ */
+export async function setMetadata(bytes, fields = {}, { removeXmp = true } = {}) {
+  const doc = await loadPdf(bytes, { updateMetadata: false });
+  const text = (v, label) => {
+    const s = String(v ?? '').trim();
+    if (s.length > 1000) throw new Error(`${label} is too long (1000 characters maximum).`);
+    return s;
+  };
+  if ('title' in fields) doc.setTitle(text(fields.title, 'Title'));
+  if ('author' in fields) doc.setAuthor(text(fields.author, 'Author'));
+  if ('subject' in fields) doc.setSubject(text(fields.subject, 'Subject'));
+  if ('creator' in fields) doc.setCreator(text(fields.creator, 'Creator'));
+  if ('keywords' in fields) {
+    const list = (Array.isArray(fields.keywords) ? fields.keywords : String(fields.keywords).split(','))
+      .map((k) => String(k).trim()).filter(Boolean);
+    if (list.length > 50) throw new Error('At most 50 keywords.');
+    if (list.some((k) => k.length > 200)) throw new Error('Each keyword must be 200 characters or fewer.');
+    // pdf-lib joins keywords with spaces, losing phrase boundaries;
+    // store comma-separated (Acrobat convention) in the info dict directly.
+    const info = infoDict(doc);
+    if (info) info.set(PDFName.of('Keywords'), PDFString.of(list.join(', ')));
+    else doc.setKeywords(list);
+  }
+  for (const [key, setter, label] of [
+    ['creationDate', 'setCreationDate', 'Creation date'],
+    ['modificationDate', 'setModificationDate', 'Modification date'],
+  ]) {
+    if (fields[key] != null && fields[key] !== '') {
+      const d = fields[key] instanceof Date ? fields[key] : new Date(fields[key]);
+      if (Number.isNaN(d.getTime())) throw new Error(`${label} is not a valid date.`);
+      doc[setter](d);
+    }
+  }
+  const xmpPresent = hasXmp(doc);
+  const xmpRemoved = xmpPresent && removeXmp;
+  if (xmpRemoved) doc.catalog.delete(PDFName.of('Metadata'));
+  return {
+    bytes: await doc.save({ useObjectStreams: true }),
+    xmpRemoved,
+    warning: xmpPresent && !removeXmp
+      ? 'This PDF also has XMP metadata, which was left unchanged. Some readers show XMP values instead of the fields you edited.'
+      : xmpRemoved
+        ? 'The XMP metadata packet was removed so readers show the fields you edited. Custom XMP fields, if any, are gone.'
+        : '',
+  };
+}
+
+/**
+ * Strip metadata for real: deletes info-dictionary entries (title, author,
+ * subject, keywords, creator, producer, dates) and the XMP packet, instead
+ * of blanking values or stamping "Bytpaper" as producer. Note: metadata
+ * inside embedded files/attachments and page content is not touched.
+ */
+export async function stripMetadata(bytes) {
+  const before = await getMetadata(bytes);
+  const doc = await loadPdf(bytes, { updateMetadata: false });
+  const info = infoDict(doc);
+  if (info) {
+    for (const key of ['Title', 'Author', 'Subject', 'Keywords', 'Creator', 'Producer', 'CreationDate', 'ModDate', 'Trapped']) {
+      info.delete(PDFName.of(key));
+    }
+  }
+  const xmpRemoved = hasXmp(doc);
+  if (xmpRemoved) doc.catalog.delete(PDFName.of('Metadata'));
+  return { bytes: await doc.save({ useObjectStreams: true }), removed: before, xmpRemoved };
 }

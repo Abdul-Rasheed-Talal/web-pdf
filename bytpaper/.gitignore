@@ -3,3 +3,4 @@ dist/
 public/pdfjs/
 .wrangler/
 public/fonts/*.ttf
+public/fonts/*.woff2
