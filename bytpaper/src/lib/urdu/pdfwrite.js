@@ -15,6 +15,14 @@
 //      logical string (8/9 spike corpus lines; ZWNJ is stripped by PDF.js).
 //      ActualText is ignored by PDF.js/poppler but is the spec mechanism
 //      Acrobat-class readers and screen readers use, so it stays.
+//      The invisible font MUST carry real /Widths + /FontDescriptor and
+//      uniXXXX glyph names: the first version omitted them (fake /g0 names
+//      absent from Helvetica's AFM), so poppler/pdfium-class readers gave
+//      every character ~zero width — the line's selection box collapsed to
+//      ~3pt and long-press copy failed on Abdul's phone (2026-12-24), even
+//      though PDF.js substituted widths and extraction tests passed.
+//      Widths are proportional to the shaped glyph advances so word
+//      selection boxes land on the visible words.
 //      Honest limits: poppler-based readers character-reverse RTL words on
 //      copy, and Acrobat/Chrome copy was not testable locally — UI copy must
 //      not claim copy/search works identically in every reader. Even PDF.js
@@ -153,16 +161,32 @@ export function registerGlyphXObjects(doc, layouts, hbFonts, allocName) {
  * Differences encoding + ToUnicode. Codes are arbitrary — glyphs are
  * invisible (Tr 3), so the font need not contain Urdu glyphs at all.
  * One instance holds up to 200 distinct characters; allocate per line.
+ * widthOf(ch) optionally returns the character's advance in thousandths
+ * of an em (from the shaped layout) so selection geometry matches the
+ * visible glyphs; without it every character is 600 (0.6em).
+ * /Widths, /FirstChar, /LastChar and a /FontDescriptor are mandatory:
+ * without them several reader engines assign zero character width and
+ * the text cannot be selected by touch (see header note).
  */
-export function registerInvisibleSimpleFont(doc, chars, resourceName) {
+export function registerInvisibleSimpleFont(doc, chars, resourceName, widthOf) {
   if (chars.length > 200) {
     throw new Error(`That line has ${chars.length} different characters; the searchable layer supports 200 per line. Shorten the line.`);
   }
   const ctx = doc.context;
   const codeOfChar = new Map(chars.map((ch, i) => [ch, 32 + i]));
+  const widthOfChar = new Map(chars.map((ch) => [
+    ch, Math.max(30, Math.round(widthOf ? widthOf(ch) : 600)),
+  ]));
   const differences = PDFArray.withContext(ctx);
   differences.push(PDFNumber.of(32));
-  chars.forEach((_, i) => differences.push(PDFName.of(`g${i}`)));
+  // uniXXXX names (Adobe Glyph List convention) so readers that derive
+  // Unicode from glyph names also recover the right character.
+  chars.forEach((ch) => {
+    const cp = ch.codePointAt(0);
+    differences.push(PDFName.of(cp === 32
+      ? 'space'
+      : `uni${cp.toString(16).toUpperCase().padStart(4, '0')}`));
+  });
   const encoding = PDFDict.withContext(ctx);
   encoding.set(PDFName.of('Type'), PDFName.of('Encoding'));
   encoding.set(PDFName.of('Differences'), differences);
@@ -182,7 +206,25 @@ export function registerInvisibleSimpleFont(doc, chars, resourceName) {
   font.set(PDFName.of('BaseFont'), PDFName.of('Helvetica'));
   font.set(PDFName.of('Encoding'), encoding);
   font.set(PDFName.of('ToUnicode'), ctx.register(ctx.flateStream(new TextEncoder().encode(cmap))));
-  return { ref: ctx.register(font), resourceName, codeOfChar };
+  font.set(PDFName.of('FirstChar'), PDFNumber.of(32));
+  font.set(PDFName.of('LastChar'), PDFNumber.of(31 + chars.length));
+  const widths = PDFArray.withContext(ctx);
+  chars.forEach((ch) => widths.push(PDFNumber.of(widthOfChar.get(ch))));
+  font.set(PDFName.of('Widths'), widths);
+  const descriptor = PDFDict.withContext(ctx);
+  descriptor.set(PDFName.of('Type'), PDFName.of('FontDescriptor'));
+  descriptor.set(PDFName.of('FontName'), PDFName.of('Helvetica'));
+  descriptor.set(PDFName.of('Flags'), PDFNumber.of(32));
+  const bbox = PDFArray.withContext(ctx);
+  [-166, -225, 1000, 931].forEach((v) => bbox.push(PDFNumber.of(v)));
+  descriptor.set(PDFName.of('FontBBox'), bbox);
+  descriptor.set(PDFName.of('Ascent'), PDFNumber.of(718));
+  descriptor.set(PDFName.of('Descent'), PDFNumber.of(-207));
+  descriptor.set(PDFName.of('CapHeight'), PDFNumber.of(718));
+  descriptor.set(PDFName.of('StemV'), PDFNumber.of(88));
+  descriptor.set(PDFName.of('ItalicAngle'), PDFNumber.of(0));
+  font.set(PDFName.of('FontDescriptor'), ctx.register(descriptor));
+  return { ref: ctx.register(font), resourceName, codeOfChar, widthOfChar };
 }
 
 /**
@@ -193,7 +235,11 @@ export function registerInvisibleSimpleFont(doc, chars, resourceName) {
  */
 export function invisibleLineVisualOps(layout, invFont, { xLeft, baselineY } = {}) {
   const str = layout.visualText;
-  const tz = Math.min(1000, Math.max(5, (layout.width / Math.max(1, [...str].length * 0.6 * layout.fontSize)) * 100));
+  // Scale so the sum of the declared /Widths spans exactly the visible
+  // line width — selection/search geometry then covers the glyphs.
+  const naturalWidth = [...str].reduce(
+    (sum, ch) => sum + ((invFont.widthOfChar?.get(ch) ?? 600) / 1000) * layout.fontSize, 0);
+  const tz = Math.min(1000, Math.max(5, (layout.width / Math.max(1, naturalWidth)) * 100));
   const codes = [...str].map((ch) => invFont.codeOfChar.get(ch).toString(16).padStart(2, '0').toUpperCase()).join('');
   return 'q\n' +
     `/Span <</ActualText ${pdfTextStringHex(layout.text)} /Lang (${layout.baseDir === 'rtl' ? 'ur' : 'en'})>> BDC\n` +
