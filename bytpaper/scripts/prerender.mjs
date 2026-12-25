@@ -10,6 +10,7 @@ import { TOOLS, SITE } from '../src/lib/tools.js';
 
 const dist = new URL('../dist/', import.meta.url).pathname;
 const tokens = readFileSync(new URL('../src/styles/tokens.css', import.meta.url), 'utf8');
+const fonts = readFileSync(new URL('../src/styles/fonts.css', import.meta.url), 'utf8');
 
 const pageCss = `
 *{box-sizing:border-box}html,body{margin:0;padding:0}
@@ -63,9 +64,10 @@ function shell({ title, description, path, body, jsonLd }) {
 <meta property="og:description" content="${esc(description)}">
 <meta property="og:url" content="${canonical}">
 <meta name="twitter:card" content="summary">
+<link rel="preload" href="/fonts/Geist-Regular.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <script>try{var t=localStorage.getItem('bytpaper-theme');if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
-<style>${tokens}\n${pageCss}</style>
+<style>${fonts}\n${tokens}\n${pageCss}</style>
 ${jsonLd ? `<script type="application/ld+json">${JSON.stringify(jsonLd)}</script>` : ''}
 </head>
 <body>
@@ -102,13 +104,13 @@ function toolCards() {
 // Home
 writeFileSync(dist + 'index.html', shell({
   title: 'Bytpaper — PDF tools that never upload your file | Bytellia',
-  description: 'Merge, split, sign, annotate and password-protect PDFs entirely on your device. No upload, no signup, no watermark. Private by default, honest by design.',
+  description: 'Merge, split, crop, sign, annotate, edit metadata and password-protect PDFs entirely on your device. No upload, no signup, no watermark. Private by default, honest by design.',
   path: '/',
   jsonLd: {
     '@context': 'https://schema.org', '@type': 'WebApplication', name: 'Bytpaper by Bytellia',
     url: SITE.origin + '/', applicationCategory: 'UtilitiesApplication', operatingSystem: 'Any (web browser)',
     offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
-    description: 'On-device PDF tools: merge, split, rotate, annotate, add text, fill forms, sign, and AES-256 password protection without uploading files.',
+    description: 'On-device PDF tools: merge, split, rotate, crop, annotate, add text, fill forms, sign, edit metadata, and AES-256 password protection without uploading files.',
   },
   body: `
 <main>
@@ -166,7 +168,7 @@ for (const t of TOOLS) {
     up to 100 MB and 500 pages on-device.</p>
     ${t.note ? `<p class="honest">${esc(t.note)}</p>` : ''}
     <h2>More tools</h2>
-    <p>${TOOLS.filter((o) => o.id !== t.id).slice(0, 6).map((o) => `<a href="/${o.slug}/">${esc(o.name)}</a>`).join(' · ')}</p>
+    <p>${[...TOOLS.slice(TOOLS.indexOf(t) + 1), ...TOOLS.slice(0, TOOLS.indexOf(t))].slice(0, 6).map((o) => `<a href="/${o.slug}/">${esc(o.name)}</a>`).join(' · ')}</p>
   </section>
 </main>`,
   }));
@@ -192,8 +194,12 @@ const legal = [
     is collected. If privacy-respecting page analytics are added at launch, this page will say exactly
     what is collected and ask consent where required.</p>
     <h2>Local storage</h2>
-    <p>Your light/dark theme choice is stored in your browser (localStorage). Nothing else is persisted
-    by this build.</p>
+    <p>Your light/dark theme choice is stored in your browser (localStorage). Recent files are
+    <strong>off by default</strong>: only if you turn on “Remember recent files on this device” in the
+    editor does Bytpaper store the PDFs you open (at most 8 files, 25 MB each, 50 MB total) in this
+    browser’s IndexedDB so you can reopen them. They are never uploaded or synced, edits are not
+    stored, and turning the toggle off or pressing “Clear recents” deletes them. Anyone with access
+    to this browser profile could reopen them, so leave it off on shared devices.</p>
     <h2>Contact</h2><p>Questions: <a href="mailto:hello@bytellia.com">hello@bytellia.com</a></p>
     </section></main>`,
   },

@@ -1,0 +1,28 @@
+/* Self-hosted Geist (SIL OFL 1.1, licence at /fonts/Geist-OFL.txt).
+   Fetched pinned + hash-verified at build time by scripts/fetch-font.mjs;
+   served same-origin only. Only Geist Regular is preloaded (critical text);
+   SemiBold and Mono load on demand with font-display: swap so text is
+   never invisible while a font downloads. Weights 500/700 map to the
+   nearest shipped face (400/600) — deliberate, to keep initial weight
+   inside the 150 KB budget. */
+@font-face {
+  font-family: "Geist";
+  src: url("/fonts/Geist-Regular.woff2") format("woff2");
+  font-weight: 400 500;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Geist";
+  src: url("/fonts/Geist-SemiBold.woff2") format("woff2");
+  font-weight: 600 700;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Geist Mono";
+  src: url("/fonts/GeistMono-Regular.woff2") format("woff2");
+  font-weight: 400 600;
+  font-style: normal;
+  font-display: swap;
+}

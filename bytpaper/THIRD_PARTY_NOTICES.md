@@ -21,6 +21,12 @@ bundled (spec §8.4). Verify with `npm run licences`.
   © The Noto Project Authors. Fetched same-origin only when Urdu/Arabic
   add-text is applied; glyphs are rendered as outlines, the font program
   itself is not embedded in output PDFs.
+- Geist and Geist Mono (fonts, `public/fonts/`) — SIL Open Font License
+  1.1 — © The Geist Project Authors (vercel/geist-font, pinned commit
+  d07fbc10040381664adb11ca590ba9402ee1914c). Static woff2 faces
+  (Geist Regular/SemiBold, Geist Mono Regular) fetched at build time with
+  SHA-256 verification; full licence shipped at
+  `dist/fonts/Geist-OFL.txt`.
 - Liberation Sans (font, shipped with PDF.js standard fonts) — SIL Open
   Font License 1.1. Reused as the Latin/digit font for Urdu add-text runs;
   licence text ships in `dist/pdfjs/standard_fonts/LICENSE_LIBERATION`.

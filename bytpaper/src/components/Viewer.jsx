@@ -10,6 +10,7 @@ export default function Viewer({
   const canvasRef = useRef(null);
   const thumbsRef = useRef(null);
   const pdfRef = useRef(null);
+  const taskRef = useRef(null); // PDF.js loading task (owns destroy() in pdfjs 6.x)
   const [pageCount, setPageCount] = useState(0);
   const [drag, setDrag] = useState(null);
   const drawPoints = useRef([]);
@@ -30,9 +31,14 @@ export default function Viewer({
           cMapPacked: true,
         });
         const pdf = await task.promise;
-        if (cancelled) { pdf.destroy(); return; }
-        if (pdfRef.current) pdfRef.current.destroy();
+        if (cancelled) { task.destroy().catch(() => {}); return; }
+        // pdfjs-dist 6.x: PDFDocumentProxy has no destroy(); the loading
+        // task does. Calling pdf.destroy() threw on every document
+        // replacement and surfaced as a false "corrupt PDF" error.
+        const prevTask = taskRef.current;
+        taskRef.current = task;
         pdfRef.current = pdf;
+        if (prevTask && prevTask !== task) prevTask.destroy().catch(() => {});
         setPageCount(pdf.numPages);
         onInfo?.({ pageCount: pdf.numPages });
         if (apiRef) {
@@ -58,6 +64,8 @@ export default function Viewer({
         }
       } catch (e) {
         if (cancelled) return;
+        // Keep the real error visible in devtools; the UI message stays plain.
+        console.error('Bytpaper viewer could not open this PDF:', e?.name, e?.message);
         if (e?.name === 'PasswordException') {
           onError?.({ code: e.code === 2 ? 'wrong-password' : 'encrypted', message: e.code === 2 ? 'That password did not open this PDF.' : 'This PDF is password-protected.' });
         } else {

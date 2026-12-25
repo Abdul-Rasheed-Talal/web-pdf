@@ -21,7 +21,7 @@
     "dev": "node scripts/fetch-font.mjs && node scripts/copy-pdfjs-assets.mjs && vite",
     "licences": "node scripts/licences.mjs",
     "preview": "vite preview --port 4173",
-    "test": "node --test test/pdfOps.test.mjs test/urduOverlay.test.mjs && npm run test:privacy",
+    "test": "node --test test/pdfOps.test.mjs test/urduOverlay.test.mjs test/hardening.test.mjs && npm run test:privacy",
     "test:privacy": "npm run build && node --test test/privacy.test.mjs"
   },
   "type": "module",

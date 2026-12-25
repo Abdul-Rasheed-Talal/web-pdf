@@ -1,5 +1,6 @@
 import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { TOOLS, toolById } from './lib/tools.js';
+import { recentsStore, RECENT_LIMITS } from './lib/recents.js';
 
 const Viewer = lazy(() => import('./components/Viewer.jsx'));
 const ops = () => import('./lib/pdfOps.js');
@@ -33,6 +34,28 @@ export default function App() {
   const [rect, setRect] = useState(null);
   const [strokes, setStrokes] = useState([]);
   const [extraFiles, setExtraFiles] = useState([]); // merge / images
+  const [remember, setRemember] = useState(() => {
+    try { return localStorage.getItem('bytpaper-remember-recents') === '1'; } catch { return false; }
+  });
+  const [recents, setRecents] = useState([]);
+  const rememberRef = useRef(remember);
+  const toolRef = useRef(tool);
+  toolRef.current = tool;
+  useEffect(() => {
+    if (!remember) return;
+    recentsStore()?.list().then(setRecents).catch(() => setRecents([]));
+  }, [remember]);
+  const toggleRemember = async (on) => {
+    setRemember(on); rememberRef.current = on;
+    try { localStorage.setItem('bytpaper-remember-recents', on ? '1' : '0'); } catch { /* private mode */ }
+    if (!on) { // turning off deletes stored recents, not just future saves
+      try { await recentsStore()?.clear(); } catch { /* already gone */ }
+      setRecents([]);
+      succeed('Recent files turned off and stored copies deleted from this browser.');
+    } else {
+      succeed('Recent files on: PDFs you open will be stored only in this browser so you can reopen them. Never uploaded.');
+    }
+  };
   const apiRef = useRef(null);
   const fileInputRef = useRef(null);
   const extraInputRef = useRef(null);
@@ -50,7 +73,7 @@ export default function App() {
     if (msg) succeed(msg);
   }, []);
 
-  const openBytes = useCallback((bytes, name) => {
+  const openBytes = useCallback((bytes, name, { remember: keep = true } = {}) => {
     if (bytes.length > MAX_BYTES) {
       fail(new Error(`That file is ${fmtSize(bytes.length)}. The on-device limit is 100 MB so your browser does not run out of memory.`));
       return;
@@ -63,6 +86,12 @@ export default function App() {
     setNotice(bytes.length > WARN_BYTES
       ? `Large file (${fmtSize(bytes.length)}). It stays on your device, but tools may be slow on phones.`
       : `Opened ${name} — processed on this device only, never uploaded.`);
+    if (keep && rememberRef.current) {
+      // Opt-in recents: store the opened original in this browser only.
+      recentsStore()?.save({ name, bytes, tool: toolRef.current })
+        .then((r) => { if (r?.list) setRecents(r.list); })
+        .catch(() => { /* storage full/blocked: editing still works */ });
+    }
   }, []);
 
   const onPickFiles = async (fileList, { extra = false } = {}) => {
@@ -102,7 +131,7 @@ export default function App() {
       const check = form.createCheckBox('sample_agree');
       check.addToPage(d.getPage(0), { x: 56, y: 520, width: 18, height: 18 });
       d.getPage(0).drawText('Sample form: name field above, checkbox left.', { x: 56, y: 595, size: 11, font });
-      openBytes(await d.save(), 'bytpaper-sample.pdf');
+      openBytes(await d.save(), 'bytpaper-sample.pdf', { remember: false });
     } catch (e) { fail(e); } finally { setBusy(false); }
   };
 
@@ -137,6 +166,7 @@ export default function App() {
 
   const annotateModeRef = useRef('rect');
   const mode = tool === 'add-text' || tool === 'sign' ? 'pick'
+    : tool === 'crop' ? 'rect'
     : tool === 'annotate' ? annotateModeRef.current : 'view';
   const [, forceTick] = useState(0);
   const setAnnotateMode = (m) => { annotateModeRef.current = m; forceTick((t) => t + 1); };
@@ -169,6 +199,7 @@ export default function App() {
           {notice && !error && <div className="alert" role="status">{notice}</div>}
 
           {!doc ? (
+            <>
             <div
               className={`dropzone ${dragging ? 'dragging' : ''}`}
               onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
@@ -183,6 +214,22 @@ export default function App() {
               </div>
               <p className="mono" style={{ marginTop: '1rem' }}>No signup · No watermark · 100 MB / 500-page on-device limit</p>
             </div>
+            <RecentsPanel recents={recents} remember={remember} busy={busy}
+              onToggle={toggleRemember}
+              onOpen={(item) => run(async () => {
+                const store = recentsStore();
+                const bytes = store && await store.getBytes(item.id);
+                if (!bytes) {
+                  setRecents(await store.remove(item.id));
+                  throw new Error('That recent file is no longer stored in this browser, so it was removed from the list.');
+                }
+                openBytes(bytes, item.name, { remember: false });
+                const r = await store.save({ name: item.name, bytes, tool: toolRef.current });
+                if (r?.list) setRecents(r.list);
+              })}
+              onRemove={(item) => run(async () => setRecents(await recentsStore().remove(item.id)))}
+              onClear={() => run(async () => { await recentsStore()?.clear(); setRecents([]); succeed('Recent files cleared from this browser.'); })} />
+            </>
           ) : (
             <>
               <div className="docbar">
@@ -195,7 +242,7 @@ export default function App() {
                 </button>
                 <button type="button" className="btn small" onClick={() => download(doc.bytes, doc.name)}>Download current</button>
                 <button type="button" className="btn small" onClick={() => fileInputRef.current?.click()}>Open another</button>
-                <button type="button" className="btn small" onClick={() => { setDoc(null); setPageCount(0); setExtraFiles([]); succeed('Closed. The file was only ever in this tab’s memory.'); }}>Close</button>
+                <button type="button" className="btn small" onClick={() => { setDoc(null); setPageCount(0); setExtraFiles([]); succeed(remember ? 'Closed. If recents are on, the opened original stays in this browser until you clear it.' : 'Closed. The file was only ever in this tab’s memory.'); }}>Close</button>
               </div>
 
               {needsPassword && (
@@ -246,7 +293,7 @@ export default function App() {
             addExtra={() => extraInputRef.current?.click()}
             replaceDoc={replaceDoc} run={run} busy={busy} fail={fail} succeed={succeed}
             apiRef={apiRef} annotateMode={annotateModeRef.current} setAnnotateMode={setAnnotateMode}
-            openBytes={openBytes} />
+            openBytes={(b, n) => openBytes(b, n, { remember: false })} />
         </aside>
       </div>
 
@@ -339,6 +386,8 @@ function ToolPanel(props) {
     case 'compress': return <CompressPanel {...props} />;
     case 'images-to-pdf': return <ImagesPanel {...props} />;
     case 'pdf-to-images': return <PdfToImagesPanel {...props} />;
+    case 'crop': return <CropPanel {...props} />;
+    case 'metadata': return <MetadataPanel {...props} />;
     case 'watermark': return <WatermarkPanel {...props} />;
     default: return null;
   }
@@ -987,6 +1036,249 @@ function WatermarkPanel({ doc, replaceDoc, run, busy }) {
         Apply to all pages
       </button>
       <p>A watermark is a visual mark, not copy protection.</p>
+    </>
+  );
+}
+
+function RecentsPanel({ recents, remember, busy, onToggle, onOpen, onRemove, onClear }) {
+  const supported = !!recentsStore();
+  return (
+    <section className="recents" aria-label="Recent files on this device">
+      <h2>Recent files</h2>
+      {!supported ? (
+        <p>This browser does not offer local storage for recents, so nothing is kept between visits.</p>
+      ) : (
+        <>
+          <div className="check-row">
+            <input id="remember-recents" type="checkbox" checked={remember}
+              onChange={(e) => onToggle(e.target.checked)} />
+            <label htmlFor="remember-recents">
+              Remember recent files <strong>on this device only</strong> — PDFs you open are stored in
+              this browser (at most {RECENT_LIMITS.maxItems} files, {Math.round(RECENT_LIMITS.maxItemBytes / 1048576)} MB
+              each, {Math.round(RECENT_LIMITS.maxTotalBytes / 1048576)} MB total) so you can reopen them.
+              Never uploaded or synced; edits are not stored. Anyone using this browser profile could
+              reopen them, so leave this off on shared devices. Turning it off deletes stored copies.
+            </label>
+          </div>
+          {remember && !recents.length && (
+            <p>No recent files yet. Open a PDF and it will appear here for reopening.</p>
+          )}
+          {recents.length > 0 && (
+            <>
+              <ul className="file-list">
+                {recents.map((r) => (
+                  <li key={r.id}>
+                    <span className="fname">
+                      {r.name} · {fmtSize(r.size)}
+                      <span className="recent-meta">
+                        {new Date(r.lastOpened).toLocaleString()}
+                        {r.tool ? ` · opened in ${toolById(r.tool)?.name || r.tool}` : ''}
+                      </span>
+                    </span>
+                    <button type="button" className="btn small" disabled={busy} onClick={() => onOpen(r)}>Reopen</button>
+                    <button type="button" aria-label={`Remove ${r.name} from recents`} onClick={() => onRemove(r)}>×</button>
+                  </li>
+                ))}
+              </ul>
+              <button type="button" className="btn block" disabled={busy} onClick={onClear}>
+                Clear recents (delete stored copies)
+              </button>
+            </>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
+function CropPanel({ doc, page, pageCount, rect, replaceDoc, run, busy }) {
+  const [unit, setUnit] = useState('%');
+  const [margins, setMargins] = useState({ top: 5, right: 5, bottom: 5, left: 5 });
+  const [scope, setScope] = useState('current');
+  const [range, setRange] = useState('1');
+  const [pageSize, setPageSize] = useState(null); // points, current page
+  useEffect(() => {
+    let live = true;
+    if (doc) ops().then(({ inspectPdf }) => inspectPdf(doc.bytes))
+      .then((info) => { if (live) setPageSize(info.pageSizes[page] || info.pageSizes[0] || null); })
+      .catch(() => { if (live) setPageSize(null); });
+    return () => { live = false; };
+  }, [doc, page]);
+  const widthMm = pageSize ? pageSize.width * 25.4 / 72 : 210;
+  const heightMm = pageSize ? pageSize.height * 25.4 / 72 : 297;
+  const inset = unit === '%'
+    ? margins
+    : { top: margins.top / heightMm * 100, bottom: margins.bottom / heightMm * 100,
+        left: margins.left / widthMm * 100, right: margins.right / widthMm * 100 };
+  const set = (k) => (e) => setMargins({ ...margins, [k]: Math.max(0, Number(e.target.value) || 0) });
+  return (
+    <>
+      <NeedDoc doc={doc} />
+      <p>Drag on page {page + 1} to mark the area to keep, or type margins below.</p>
+      <button type="button" className="btn block" disabled={!rect}
+        onClick={() => {
+          setUnit('%');
+          setMargins({
+            top: +(rect.y * 100).toFixed(1), left: +(rect.x * 100).toFixed(1),
+            bottom: +((1 - rect.y - rect.h) * 100).toFixed(1),
+            right: +((1 - rect.x - rect.w) * 100).toFixed(1),
+          });
+        }}>
+        Use dragged area as margins
+      </button>
+      <label className="field"><span>Margin unit</span>
+        <select value={unit} onChange={(e) => setUnit(e.target.value)}>
+          <option value="%">Percent of page</option>
+          <option value="mm">Millimetres</option>
+        </select>
+      </label>
+      <div className="margin-grid">
+        {['top', 'right', 'bottom', 'left'].map((k) => (
+          <label key={k} className="field"><span>{k[0].toUpperCase() + k.slice(1)} ({unit})</span>
+            <input type="number" min="0" step="0.5" value={margins[k]} onChange={set(k)} />
+          </label>
+        ))}
+      </div>
+      <div className="crop-preview" role="img"
+        aria-label={`Crop preview: keeping the middle of the page with ${inset.top.toFixed(0)} percent trimmed from the top, ${inset.bottom.toFixed(0)} from the bottom, ${inset.left.toFixed(0)} from the left and ${inset.right.toFixed(0)} from the right`}
+        style={{ aspectRatio: `${widthMm} / ${heightMm}` }}>
+        <div className="crop-keep" style={{
+          top: `${Math.min(inset.top, 95)}%`, bottom: `${Math.min(inset.bottom, 95)}%`,
+          left: `${Math.min(inset.left, 95)}%`, right: `${Math.min(inset.right, 95)}%`,
+        }} />
+      </div>
+      <p className="mono">
+        Page {page + 1} is about {widthMm.toFixed(0)} × {heightMm.toFixed(0)} mm;
+        after crop about {Math.max(0, widthMm * (1 - (inset.left + inset.right) / 100)).toFixed(0)} ×{' '}
+        {Math.max(0, heightMm * (1 - (inset.top + inset.bottom) / 100)).toFixed(0)} mm.
+      </p>
+      <label className="field"><span>Apply to</span>
+        <select value={scope} onChange={(e) => setScope(e.target.value)}>
+          <option value="current">Current page ({page + 1})</option>
+          <option value="all">All {pageCount || ''} pages</option>
+          <option value="range">Page range</option>
+        </select>
+      </label>
+      {scope === 'range' && (
+        <label className="field"><span>Pages (like 1, 3-5)</span>
+          <input type="text" value={range} onChange={(e) => setRange(e.target.value)} />
+        </label>
+      )}
+      <button type="button" className="btn signal block" disabled={!doc || busy}
+        onClick={() => run(async () => {
+          const { cropPages } = await ops();
+          const toFrac = (v, dimMm) => unit === '%' ? v / 100 : v / dimMm;
+          const out = await cropPages(doc.bytes, {
+            selection: scope === 'current' ? [page] : scope === 'all' ? 'all' : range,
+            unit: 'frac',
+            margins: {
+              top: toFrac(margins.top, heightMm), bottom: toFrac(margins.bottom, heightMm),
+              left: toFrac(margins.left, widthMm), right: toFrac(margins.right, widthMm),
+            },
+          });
+          replaceDoc(out, `${baseName(doc.name)}-cropped.pdf`,
+            'Cropped. The page box is smaller; content outside it is hidden, not deleted. Undo is available above.');
+        })}>
+        Crop {scope === 'all' ? 'all pages' : scope === 'range' ? 'selected pages' : `page ${page + 1}`}
+      </button>
+    </>
+  );
+}
+
+const toLocalInput = (iso) => {
+  if (!iso) return '';
+  const d = new Date(iso);
+  return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+};
+
+function MetadataPanel({ doc, replaceDoc, run, busy }) {
+  const [meta, setMeta] = useState(null);
+  const [fields, setFields] = useState({});
+  const [removeXmp, setRemoveXmp] = useState(true);
+  useEffect(() => {
+    let live = true;
+    setMeta(null);
+    if (doc) ops().then(({ getMetadata }) => getMetadata(doc.bytes))
+      .then((m) => {
+        if (!live) return;
+        setMeta(m);
+        setFields({
+          title: m.title, author: m.author, subject: m.subject,
+          keywords: m.keywords.join(', '), creator: m.creator,
+          creationDate: toLocalInput(m.creationDate),
+          modificationDate: toLocalInput(m.modificationDate),
+        });
+      })
+      .catch(() => { if (live) setMeta({ error: true }); });
+    return () => { live = false; };
+  }, [doc]);
+  const set = (k) => (e) => setFields({ ...fields, [k]: e.target.value });
+  return (
+    <>
+      <NeedDoc doc={doc} />
+      {doc && !meta && <p>Reading metadata…</p>}
+      {meta?.error && <p className="honest">Metadata could not be read — the file may be encrypted or damaged. Unlock it first if it has a password.</p>}
+      {meta && !meta.error && (
+        <>
+          <p className="mono">{meta.pageCount} page(s) · Producer: {meta.producer || '—'} (read-only) ·
+            XMP packet: {meta.hasXmp ? 'present' : 'none'}</p>
+          {meta.hasXmp && (
+            <p className="honest">This PDF also carries XMP metadata. Bytpaper edits the document
+              information fields below and cannot rewrite custom XMP fields; some readers prefer XMP,
+              so saving removes the XMP packet unless you untick that option.</p>
+          )}
+          {[['title', 'Title'], ['author', 'Author'], ['subject', 'Subject'],
+            ['keywords', 'Keywords (comma separated)'], ['creator', 'Creator (app that made it)']].map(([k, label]) => (
+            <label key={k} className="field"><span>{label}</span>
+              <input type="text" value={fields[k] || ''} onChange={set(k)} />
+            </label>
+          ))}
+          <label className="field"><span>Creation date</span>
+            <input type="datetime-local" value={fields.creationDate || ''} onChange={set('creationDate')} />
+          </label>
+          <label className="field"><span>Modification date</span>
+            <input type="datetime-local" value={fields.modificationDate || ''} onChange={set('modificationDate')} />
+          </label>
+          <p>Clearing a text field removes that value. Dates are shown in your local time;
+            leave a date empty to keep the original.</p>
+          {meta.hasXmp && (
+            <div className="check-row">
+              <input id="remove-xmp" type="checkbox" checked={removeXmp}
+                onChange={(e) => setRemoveXmp(e.target.checked)} />
+              <label htmlFor="remove-xmp">Remove XMP packet on save so readers show these fields
+                (custom XMP fields will be lost)</label>
+            </div>
+          )}
+          <button type="button" className="btn signal block" disabled={busy}
+            onClick={() => run(async () => {
+              const { setMetadata } = await ops();
+              const dates = {};
+              if (fields.creationDate && fields.creationDate !== toLocalInput(meta.creationDate)) {
+                dates.creationDate = new Date(fields.creationDate).toISOString();
+              }
+              if (fields.modificationDate && fields.modificationDate !== toLocalInput(meta.modificationDate)) {
+                dates.modificationDate = new Date(fields.modificationDate).toISOString();
+              }
+              const r = await setMetadata(doc.bytes, { ...fields, ...dates, creationDate: dates.creationDate, modificationDate: dates.modificationDate }, { removeXmp });
+              replaceDoc(r.bytes, `${baseName(doc.name)}-metadata.pdf`,
+                `Metadata saved. Download from the bar above.${r.warning ? ` ${r.warning}` : ''}`);
+            })}>
+            Save metadata
+          </button>
+          <h3>Strip all metadata</h3>
+          <p>Deletes title, author, subject, keywords, creator, producer, dates and the XMP packet.
+            Metadata inside attachments or page content is not touched.</p>
+          <button type="button" className="btn block" disabled={busy}
+            onClick={() => run(async () => {
+              const { stripMetadata } = await ops();
+              const r = await stripMetadata(doc.bytes);
+              replaceDoc(r.bytes, `${baseName(doc.name)}-no-metadata.pdf`,
+                `Metadata stripped${r.xmpRemoved ? ' including the XMP packet' : ''}. Download from the bar above.`);
+            })}>
+            Strip metadata
+          </button>
+        </>
+      )}
     </>
   );
 }

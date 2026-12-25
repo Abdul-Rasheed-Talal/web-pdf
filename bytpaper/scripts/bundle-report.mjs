@@ -27,18 +27,21 @@ for (const f of files.sort((a, b) => gz(b.path) - gz(a.path)).slice(0, 25)) {
 // Landing page initial weight = its HTML (CSS inline, no framework JS).
 const landing = gz(join(dist, 'merge-pdf/index.html'));
 const home = gz(join(dist, 'index.html'));
+// Preloaded critical font (Geist Regular woff2, already compressed — count
+// raw bytes, not gzip) is part of initial weight on every page.
+const criticalFont = statSync(join(dist, 'fonts/Geist-Regular.woff2')).size;
 // Editor shell initial = app HTML + JS/CSS it references directly (lazy
 // pdfjs/pdflib/qpdf chunks are excluded — they load on demand).
 const appHtml = readFileSync(join(dist, 'app/index.html'), 'utf8');
 const refs = [...appHtml.matchAll(/(?:src|href)="(\/assets\/[^"]+\.(?:js|css))"/g)].map((m) => m[1].slice(1));
-const editorInitial = gz(join(dist, 'app/index.html')) +
+const editorInitial = criticalFont + gz(join(dist, 'app/index.html')) +
   refs.reduce((sum, r) => sum + gz(join(dist, r)), 0);
 
 console.log(`\nInitial weight vs 150 KB gzip budget:`);
-console.log(`  home page:        ${kb(home)} gz`);
-console.log(`  tool landing:     ${kb(landing)} gz`);
+console.log(`  home page:        ${kb(home + criticalFont)} gz (incl. ${kb(criticalFont)} preloaded Geist)`);
+console.log(`  tool landing:     ${kb(landing + criticalFont)} gz (incl. preloaded Geist)`);
 console.log(`  editor shell:     ${kb(editorInitial)} gz  (refs: ${refs.join(', ') || 'none'})`);
-const over = [home, landing, editorInitial].filter((n) => n > 150 * 1024);
+const over = [home + criticalFont, landing + criticalFont, editorInitial].filter((n) => n > 150 * 1024);
 if (over.length) {
   console.error('BUDGET EXCEEDED: initial page weight over 150 KB gzip');
   process.exit(1);
