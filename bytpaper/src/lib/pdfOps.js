@@ -317,6 +317,71 @@ export async function addTextOverlay(bytes, {
   return doc.save({ useObjectStreams: true });
 }
 
+/**
+ * Modify or delete an existing text line region on a page.
+ * Draws an opaque background-matched cover over the original line bounding
+ * box (when bgColor is provided) and renders replacement text at the matched
+ * baseline. Leaving newText empty cleanly removes the visual line.
+ * For permanent removal from the PDF text layer, combine with
+ * applyRasterizedRedaction first, then call replaceTextRegion with bgColor=''.
+ */
+export async function replaceTextRegion(bytes, {
+  pageIndex = 0, rect, newText = '', size = 12, color = '#0A0A0A',
+  bgColor = '#FFFFFF', family = 'helvetica', bold = false, italic = false,
+  align = 'left', padPt = 2,
+} = {}) {
+  if (!rect || rect.w <= 0 || rect.h <= 0) {
+    throw new Error('Select an existing text line on the page first.');
+  }
+  const doc = await loadPdf(bytes);
+  if (pageIndex < 0 || pageIndex >= doc.getPageCount()) throw new Error('That page does not exist.');
+  const page = doc.getPage(pageIndex);
+  const { width, height } = page.getSize();
+  const pad = Math.max(0, Number(padPt) || 0);
+
+  const rx = Math.max(0, rect.x * width - pad);
+  const rw = Math.min(width - rx, rect.w * width + pad * 2);
+  const rh = rect.h * height + pad * 2;
+  const ry = Math.max(0, height - (rect.y + rect.h) * height - pad);
+
+  if (bgColor) {
+    page.drawRectangle({
+      x: rx,
+      y: ry,
+      width: rw,
+      height: rh,
+      color: hexToRgb(bgColor),
+      opacity: 1,
+    });
+  }
+
+  const textStr = String(newText ?? '');
+  if (textStr.trim()) {
+    const font = await doc.embedFont(pickStandardFont(family, bold, italic));
+    const fontSize = Math.max(6, Math.min(96, Number(size) || 12));
+    const lines = textStr.split('\n');
+    const lineHeight = fontSize * 1.25;
+    const baseY = height - (rect.y + rect.h * 0.78) * height;
+    const origX = rect.x * width;
+    const origW = rect.w * width;
+
+    lines.forEach((line, i) => {
+      const lw = font.widthOfTextAtSize(line, fontSize);
+      let drawX = origX;
+      if (align === 'center') drawX = origX + (origW - lw) / 2;
+      else if (align === 'right') drawX = origX + (origW - lw);
+      page.drawText(line, {
+        x: Math.max(4, drawX),
+        y: baseY - i * lineHeight,
+        size: fontSize,
+        font,
+        color: hexToRgb(color),
+      });
+    });
+  }
+  return doc.save({ useObjectStreams: true });
+}
+
 export async function insertImage(bytes, {
   pageIndex = 0, imageBytes, imageType = 'png', rect, opacity = 1, rotation = 0,
 } = {}) {
@@ -475,9 +540,46 @@ function addAnnotation(doc, page, dictEntries) {
   return ref;
 }
 
+// Build a standard PDF Normal Appearance (/AP -> /N) Form XObject so
+// PDF.js, Chrome, Safari, Preview, and Acrobat all render markup annotations
+// identically without baking them permanently into the page content stream.
+function makeMarkupAppearance(doc, kind, width, height, c, opacity) {
+  const ctx = doc.context;
+  const w = Math.max(1, width);
+  const h = Math.max(1, height);
+  const n = (v) => Number(v).toFixed(3);
+  let opsStr = '';
+  if (kind === 'highlight') {
+    opsStr = `q /GS0 gs ${n(c.red)} ${n(c.green)} ${n(c.blue)} rg 0 0 ${n(w)} ${n(h)} re f Q\n`;
+  } else if (kind === 'underline') {
+    const lw = Math.max(1.2, Math.min(3, h * 0.12));
+    opsStr = `q /GS0 gs ${n(c.red)} ${n(c.green)} ${n(c.blue)} RG ${n(lw)} w 0 ${n(lw)} m ${n(w)} ${n(lw)} l S Q\n`;
+  } else if (kind === 'strikeout') {
+    const lw = Math.max(1.2, Math.min(3, h * 0.12));
+    const midY = h * 0.5;
+    opsStr = `q /GS0 gs ${n(c.red)} ${n(c.green)} ${n(c.blue)} RG ${n(lw)} w 0 ${n(midY)} m ${n(w)} ${n(midY)} l S Q\n`;
+  }
+  const gsDict = ctx.obj({
+    Type: PDFName.of('ExtGState'),
+    ca: PDFNumber.of(opacity),
+    CA: PDFNumber.of(opacity),
+  });
+  const resources = ctx.obj({
+    ExtGState: ctx.obj({ GS0: gsDict }),
+  });
+  const apStream = ctx.flateStream(opsStr, {
+    Type: PDFName.of('XObject'),
+    Subtype: PDFName.of('Form'),
+    BBox: ctx.obj([0, 0, w, h]),
+    Resources: resources,
+  });
+  const apRef = ctx.register(apStream);
+  return ctx.obj({ N: apRef });
+}
+
 /**
  * Annotations:
- * - highlight / underline / strikeout: real PDF markup annotations
+ * - highlight / underline / strikeout: real PDF markup annotations with /AP appearance
  * - note: real /Text sticky-note annotation with contents
  * - draw: freehand polyline drawn onto the page (flattened by design)
  */
@@ -498,13 +600,16 @@ export async function annotate(bytes, {
     const yTop = height - rect.y * height;
     const yBot = height - (rect.y + rect.h) * height;
     const subtype = kind === 'highlight' ? 'Highlight' : kind === 'underline' ? 'Underline' : 'StrikeOut';
+    const alpha = kind === 'highlight' ? 0.38 : 0.95;
+    const ap = makeMarkupAppearance(doc, kind, x2 - x1, yTop - yBot, c, alpha);
     addAnnotation(doc, page, {
       Type: PDFName.of('Annot'),
       Subtype: PDFName.of(subtype),
       Rect: ctx.obj([x1, yBot, x2, yTop]),
       QuadPoints: ctx.obj([x1, yTop, x2, yTop, x1, yBot, x2, yBot]),
       C: ctx.obj([c.red, c.green, c.blue]),
-      CA: PDFNumber.of(kind === 'highlight' ? 0.45 : 0.9),
+      CA: PDFNumber.of(alpha),
+      AP: ap,
       Contents: PDFString.of(noteText || `${subtype} (Bytpaper)`),
       F: PDFNumber.of(4),
     });

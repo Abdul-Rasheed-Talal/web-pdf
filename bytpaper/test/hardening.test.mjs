@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { PDFDocument, StandardFonts, degrees, PDFName } from 'pdf-lib';
-import { cropPages, getMetadata, setMetadata, stripMetadata } from '../src/lib/pdfOps.js';
+import { cropPages, getMetadata, setMetadata, stripMetadata, createBlankPdf, addHeaderFooter, extractPages } from '../src/lib/pdfOps.js';
 import { upsertRecent, createRecentsStore, memoryBackend, RECENT_LIMITS } from '../src/lib/recents.js';
 
 async function makePdf(pages = 3, { rotatePage = -1, xmp = false } = {}) {
@@ -201,4 +201,25 @@ test('recents store: save/list/reopen bytes/remove/clear roundtrip', async () =>
 
   assert.deepEqual(await store.clear(), []);
   assert.deepEqual(await store.list(), []);
+});
+
+test('large document: 200-page PDF builds, stamps headers, crops, and extracts cleanly', async () => {
+  const half = await createBlankPdf({ pageCount: 100, preset: 'a4' });
+  const { mergePdfs } = await import('../src/lib/pdfOps.js');
+  const doc200 = await mergePdfs([half, half]);
+  assert.equal((await PDFDocument.load(doc200)).getPageCount(), 200);
+
+  const stamped = await addHeaderFooter(doc200, {
+    footerCenter: 'Page {page} of {total}',
+    selection: 'all',
+  });
+  assert.equal((await PDFDocument.load(stamped)).getPageCount(), 200);
+
+  const cropped = await cropPages(stamped, {
+    selection: '1, 100, 200',
+    unit: 'frac',
+    margins: { top: 0.05, bottom: 0.05, left: 0.05, right: 0.05 },
+  });
+  const sub = await extractPages(cropped, '1, 200');
+  assert.equal((await PDFDocument.load(sub)).getPageCount(), 2);
 });

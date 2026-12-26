@@ -8,7 +8,7 @@ import {
   signPdf, compressBasic, imagesToPdf, watermarkAndNumbers, loadPdf, sha256Hex,
   createBlankPdf, insertImage, addStamp, addShape, applyRasterizedRedaction,
   addHeaderFooter, addBatesNumbers, insertBlankPage, duplicatePages,
-  insertPdfAt, reversePages,
+  insertPdfAt, reversePages, replaceTextRegion,
 } from '../src/lib/pdfOps.js';
 import { protectPdf, unlockPdf } from '../src/lib/qpdf.js';
 
@@ -300,6 +300,31 @@ test('applyRasterizedRedaction permanently destroys text on redacted pages only'
   assert.equal(texts.length, 2);
   assert.equal(texts[0].trim(), '', 'page 1 text stream completely removed');
   assert.match(texts[1], /SecretSSN page 2/, 'unredacted page 2 text intact');
+});
+
+test('replaceTextRegion modifies and deletes existing text regions cleanly', async () => {
+  const src = await makePdf('Invoice', 1);
+  const modified = await replaceTextRegion(src, {
+    pageIndex: 0,
+    rect: { x: 0.08, y: 0.05, w: 0.4, h: 0.04 },
+    newText: 'Updated Invoice 2026',
+    size: 18,
+    family: 'helvetica',
+    bold: true,
+    color: '#0A0A0A',
+    bgColor: '#FFFFFF',
+  });
+  const [text] = await pageTexts(modified);
+  assert.match(text, /Updated Invoice 2026/);
+
+  const deleted = await replaceTextRegion(src, {
+    pageIndex: 0,
+    rect: { x: 0.08, y: 0.05, w: 0.4, h: 0.04 },
+    newText: '',
+    bgColor: '#FFFFFF',
+  });
+  assert.equal((await PDFDocument.load(deleted)).getPageCount(), 1);
+  await assert.rejects(() => replaceTextRegion(src, { rect: null }), /Select an existing text line/);
 });
 
 test('protectPdf with advisory permissions still enforces AES-256 open password', async () => {

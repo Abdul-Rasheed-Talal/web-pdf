@@ -1,32 +1,158 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 
-// PDF.js interactive canvas viewer. pdfjs-dist is dynamically imported here
-// so it lands in its own lazy chunk and never blocks the editor shell's initial paint.
-// mode: 'view' | 'box' (draggable/resizable placement box with live preview)
-//       | 'crop' (interactive 4-corner crop frame)
-//       | 'rect' (drag selection for highlight/underline/strikeout/redact)
-//       | 'draw' (freehand strokes)
+// PDF.js interactive canvas viewer. Uses React state for the loaded PDF
+// document (`pdfDoc` + `docRev`) so every edit immediately re-renders the
+// active page canvas and thumbnails even when the page count stays identical.
+function toHex(r, g, b) {
+  return '#' + [r, g, b].map((v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0')).join('').toUpperCase();
+}
+
+function sampleCanvasColors(canvas, rect) {
+  try {
+    if (!canvas || !canvas.width || !canvas.height) return { bgColor: '#FFFFFF', color: '#0A0A0A' };
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    const W = canvas.width;
+    const H = canvas.height;
+    const x1 = Math.max(0, Math.floor(rect.x * W));
+    const y1 = Math.max(0, Math.floor(rect.y * H));
+    const x2 = Math.min(W - 1, Math.ceil((rect.x + rect.w) * W));
+    const y2 = Math.min(H - 1, Math.ceil((rect.y + rect.h) * H));
+
+    const pad = Math.max(3, Math.round(W * 0.004));
+    const borderPts = [
+      [Math.max(0, x1 - pad), y1],
+      [Math.max(0, x1 - pad), Math.floor((y1 + y2) / 2)],
+      [Math.max(0, x1 - pad), y2],
+      [Math.min(W - 1, x2 + pad), y1],
+      [Math.min(W - 1, x2 + pad), Math.floor((y1 + y2) / 2)],
+      [Math.min(W - 1, x2 + pad), y2],
+      [Math.floor((x1 + x2) / 2), Math.max(0, y1 - pad)],
+      [Math.floor((x1 + x2) / 2), Math.min(H - 1, y2 + pad)],
+    ];
+    const rs = []; const gs = []; const bs = [];
+    for (const [sx, sy] of borderPts) {
+      const d = ctx.getImageData(sx, sy, 1, 1).data;
+      rs.push(d[0]); gs.push(d[1]); bs.push(d[2]);
+    }
+    rs.sort((a, b) => a - b); gs.sort((a, b) => a - b); bs.sort((a, b) => a - b);
+    const mid = Math.floor(rs.length / 2);
+    const bg = [rs[mid], gs[mid], bs[mid]];
+
+    // Sample interior pixels to pick the strongest contrasting text ink colour.
+    const sw = Math.max(1, x2 - x1);
+    const sh = Math.max(1, y2 - y1);
+    const img = ctx.getImageData(x1, y1, sw, sh).data;
+    let bestDist = 0;
+    let bestRgb = null;
+    const step = Math.max(1, Math.floor((sw * sh) / 600));
+    for (let p = 0; p < sw * sh; p += step) {
+      const i = p * 4;
+      const dr = img[i] - bg[0];
+      const dg = img[i + 1] - bg[1];
+      const db = img[i + 2] - bg[2];
+      const dist = dr * dr + dg * dg + db * db;
+      if (dist > bestDist) {
+        bestDist = dist;
+        bestRgb = [img[i], img[i + 1], img[i + 2]];
+      }
+    }
+    const bgLum = 0.2126 * bg[0] + 0.7152 * bg[1] + 0.0722 * bg[2];
+    const ink = bestRgb && bestDist > 2200 ? bestRgb : (bgLum < 128 ? [250, 250, 249] : [10, 10, 10]);
+    return { bgColor: toHex(bg[0], bg[1], bg[2]), color: toHex(ink[0], ink[1], ink[2]) };
+  } catch {
+    return { bgColor: '#FFFFFF', color: '#0A0A0A' };
+  }
+}
+
+function groupEditableLines(items, styles, cssWidth, cssHeight) {
+  if (!items.length || !cssWidth || !cssHeight) return [];
+  const sorted = [...items].sort((a, b) => (Math.abs(a.top - b.top) > 4 ? a.top - b.top : a.left - b.left));
+  const groups = [];
+  for (const it of sorted) {
+    if (!it.str.trim()) continue;
+    let target = null;
+    for (const g of groups) {
+      const tol = Math.max(g.height, it.height) * 0.5;
+      const gap = it.left - g.right;
+      if (Math.abs(it.top - g.top) <= tol && gap >= -it.height * 0.5 && gap <= Math.max(g.height, it.height) * 3.2) {
+        target = g;
+        break;
+      }
+    }
+    if (target) {
+      const needsSpace = (it.left - target.right) > Math.max(2, target.height * 0.16)
+        && !target.text.endsWith(' ') && !it.str.startsWith(' ');
+      target.text += (needsSpace ? ' ' : '') + it.str;
+      target.left = Math.min(target.left, it.left);
+      target.top = Math.min(target.top, it.top);
+      target.right = Math.max(target.right, it.left + it.width);
+      target.bottom = Math.max(target.bottom, it.top + it.height);
+      target.height = target.bottom - target.top;
+    } else {
+      const styleInfo = styles?.[it.fontName] || {};
+      const fname = `${it.fontName || ''} ${styleInfo.fontFamily || ''}`.toLowerCase();
+      const family = /courier|mono|consola|code/.test(fname) ? 'courier'
+        : /times|serif|georgia|garamond|palatino/.test(fname) && !/sans/.test(fname) ? 'times'
+          : 'helvetica';
+      const bold = /bold|black|heavy|semibold|demi|700|600/.test(fname);
+      const italic = /italic|oblique/.test(fname);
+      groups.push({
+        id: groups.length,
+        text: it.str,
+        left: it.left,
+        top: it.top,
+        right: it.left + it.width,
+        bottom: it.top + it.height,
+        height: it.height,
+        fontSizePt: it.fontSizePt,
+        family,
+        bold,
+        italic,
+      });
+    }
+  }
+  return groups.map((g, idx) => ({
+    id: idx,
+    text: g.text.trim(),
+    rect: {
+      x: Math.max(0, Math.min(0.98, g.left / cssWidth)),
+      y: Math.max(0, Math.min(0.98, g.top / cssHeight)),
+      w: Math.max(0.02, Math.min(1 - g.left / cssWidth, (g.right - g.left) / cssWidth)),
+      h: Math.max(0.012, Math.min(1 - g.top / cssHeight, (g.bottom - g.top) / cssHeight)),
+    },
+    fontSizePt: Math.max(7, Math.min(72, Math.round(g.fontSizePt || 12))),
+    family: g.family,
+    bold: g.bold,
+    italic: g.italic,
+  }));
+}
+
 export default function Viewer({
   bytes, password, page, onPageChange, zoom, fitMode = 'width', onResolvedZoom,
   mode = 'view', box, onBoxChange, cropRect, onCropChange,
   rect, onRect, stagedRects = [], onRemoveStagedRect,
-  strokes = [], onDraw, drawColor = '#65A30D', drawWidth = 2,
-  livePreview = null, searchQuery = '', showThumbs = true,
+  strokes = [], onDraw, drawColor = '#65A30D', drawWidth = 2, markupStyle = 'highlight',
+  selectedLineId = null, onSelectTextLine, onLinesDetected, editLinePreview = null,
+  livePreview = null, pageOverlay = null, searchQuery = '', showThumbs = true,
   onInfo, onError, apiRef,
 }) {
   const canvasRef = useRef(null);
   const scrollRef = useRef(null);
   const thumbsRef = useRef(null);
-  const pdfRef = useRef(null);
   const taskRef = useRef(null);
   const renderTaskRef = useRef(null);
+  const prevRevRef = useRef(0);
 
+  const [pdfDoc, setPdfDoc] = useState(null);
+  const [docRev, setDocRev] = useState(0);
   const [pageCount, setPageCount] = useState(0);
   const [containerWidth, setContainerWidth] = useState(0);
   const [containerHeight, setContainerHeight] = useState(0);
   const [pageViewport, setPageViewport] = useState(null);
   const [textItems, setTextItems] = useState([]);
+  const [editableLines, setEditableLines] = useState([]);
   const [loadingDoc, setLoadingDoc] = useState(false);
+  const [justUpdated, setJustUpdated] = useState(false);
 
   const [drag, setDrag] = useState(null);
   const [boxDrag, setBoxDrag] = useState(null);
@@ -48,10 +174,11 @@ export default function Viewer({
     return () => ro.disconnect();
   }, []);
 
-  // Load PDF document via PDF.js lazy chunk.
+  // Load PDF document via PDF.js lazy chunk. Increments docRev on every load so
+  // the canvas and thumbnails always re-render even when pageCount is unchanged.
   useEffect(() => {
     let cancelled = false;
-    setLoadingDoc(true);
+    if (!pdfDoc) setLoadingDoc(true);
     (async () => {
       try {
         const pdfjs = await import('pdfjs-dist');
@@ -66,24 +193,35 @@ export default function Viewer({
         });
         const pdf = await task.promise;
         if (cancelled) { task.destroy().catch(() => {}); return; }
-        // pdfjs-dist 6.x owns destroy() on the loading task, not PDFDocumentProxy.
         const prevTask = taskRef.current;
         taskRef.current = task;
-        pdfRef.current = pdf;
         if (prevTask && prevTask !== task) prevTask.destroy().catch(() => {});
+
+        setPdfDoc(pdf);
         setPageCount(pdf.numPages);
+        setDocRev((r) => r + 1);
         setLoadingDoc(false);
         onInfo?.({ pageCount: pdf.numPages });
 
+        const annotMode = pdfjs.AnnotationMode?.ENABLE_FORMS ?? 2;
         if (apiRef) {
           apiRef.current = {
-            async extractText() {
+            async extractText(onProgress, shouldCancel) {
               const out = [];
               for (let i = 1; i <= pdf.numPages; i++) {
+                if (shouldCancel?.()) break;
                 const tc = await (await pdf.getPage(i)).getTextContent();
                 out.push(tc.items.map((it) => it.str).join(' '));
+                if (onProgress && (i % 5 === 0 || i === pdf.numPages)) {
+                  onProgress(i, pdf.numPages);
+                }
               }
               return out;
+            },
+            async getPageSizePt(pageIndex) {
+              const p = await pdf.getPage(Math.min(pdf.numPages, Math.max(1, pageIndex + 1)));
+              const vp = p.getViewport({ scale: 1 });
+              return { width: vp.width, height: vp.height, rotation: p.rotate || 0 };
             },
             async renderPng(pageIndex, scale) {
               const p = await pdf.getPage(pageIndex + 1);
@@ -91,7 +229,7 @@ export default function Viewer({
               const c = document.createElement('canvas');
               c.width = Math.round(vp.width);
               c.height = Math.round(vp.height);
-              await p.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
+              await p.render({ canvasContext: c.getContext('2d'), viewport: vp, annotationMode: annotMode }).promise;
               return new Promise((resolve) => c.toBlob(resolve, 'image/png'));
             },
             async renderJpeg(pageIndex, scale, quality = 0.72) {
@@ -104,7 +242,7 @@ export default function Viewer({
               const ctx = c.getContext('2d');
               ctx.fillStyle = '#FFFFFF';
               ctx.fillRect(0, 0, c.width, c.height);
-              await p.render({ canvasContext: ctx, viewport: vp }).promise;
+              await p.render({ canvasContext: ctx, viewport: vp, annotationMode: annotMode }).promise;
               const blob = await new Promise((resolve) => c.toBlob(resolve, 'image/jpeg', quality));
               return {
                 jpegBytes: new Uint8Array(await blob.arrayBuffer()),
@@ -121,7 +259,7 @@ export default function Viewer({
               const ctx = c.getContext('2d');
               ctx.fillStyle = '#FFFFFF';
               ctx.fillRect(0, 0, c.width, c.height);
-              await p.render({ canvasContext: ctx, viewport: vp }).promise;
+              await p.render({ canvasContext: ctx, viewport: vp, annotationMode: annotMode }).promise;
               ctx.fillStyle = fillColor || '#0A0A0A';
               for (const b of boxes) {
                 ctx.fillRect(
@@ -133,18 +271,6 @@ export default function Viewer({
               }
               const blob = await new Promise((resolve) => c.toBlob(resolve, 'image/png'));
               return new Uint8Array(await blob.arrayBuffer());
-            },
-            async renderThumbUrl(pageIndex, scale = 0.35) {
-              const p = await pdf.getPage(pageIndex + 1);
-              const vp = p.getViewport({ scale });
-              const c = document.createElement('canvas');
-              c.width = Math.round(vp.width);
-              c.height = Math.round(vp.height);
-              const ctx = c.getContext('2d');
-              ctx.fillStyle = '#FFFFFF';
-              ctx.fillRect(0, 0, c.width, c.height);
-              await p.render({ canvasContext: ctx, viewport: vp }).promise;
-              return c.toDataURL('image/jpeg', 0.8);
             },
             pageCount: pdf.numPages,
           };
@@ -170,15 +296,16 @@ export default function Viewer({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bytes, password]);
 
-  // Render active page at crisp HiDPI resolution + compute selectable text spans.
+  // Render active page at crisp HiDPI resolution with annotations & form fields enabled.
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      const pdf = pdfRef.current;
       const canvas = canvasRef.current;
-      if (!pdf || !canvas || page < 0 || page >= pdf.numPages) return;
-      const p = await pdf.getPage(page + 1);
+      if (!pdfDoc || !canvas || page < 0 || page >= pdfDoc.numPages) return;
+      const pdfjs = await import('pdfjs-dist');
+      const p = await pdfDoc.getPage(page + 1);
       if (cancelled) return;
+
       const baseVp = p.getViewport({ scale: 1 });
       let scale = zoom;
       if (fitMode === 'width' && containerWidth > 0) {
@@ -195,86 +322,149 @@ export default function Viewer({
       if (renderTaskRef.current) {
         try { renderTaskRef.current.cancel(); } catch { /* ignore */ }
       }
-      canvas.width = Math.round(hiVp.width);
-      canvas.height = Math.round(hiVp.height);
-      canvas.style.width = `${Math.round(cssVp.width)}px`;
-      canvas.style.height = `${Math.round(cssVp.height)}px`;
 
-      const ctx = canvas.getContext('2d');
-      ctx.fillStyle = '#FFFFFF';
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      // Render into an offscreen buffer first so edits swap onto screen cleanly with zero flicker.
+      const off = document.createElement('canvas');
+      off.width = Math.round(hiVp.width);
+      off.height = Math.round(hiVp.height);
+      const offCtx = off.getContext('2d');
+      offCtx.fillStyle = '#FFFFFF';
+      offCtx.fillRect(0, 0, off.width, off.height);
 
-      const task = p.render({ canvasContext: ctx, viewport: hiVp });
+      const annotMode = pdfjs.AnnotationMode?.ENABLE_FORMS ?? 2;
+      const task = p.render({ canvasContext: offCtx, viewport: hiVp, annotationMode: annotMode });
       renderTaskRef.current = task;
       await task.promise;
       if (cancelled) return;
+
+      canvas.width = off.width;
+      canvas.height = off.height;
+      canvas.style.width = `${Math.round(cssVp.width)}px`;
+      canvas.style.height = `${Math.round(cssVp.height)}px`;
+      canvas.getContext('2d').drawImage(off, 0, 0);
       setPageViewport({ width: cssVp.width, height: cssVp.height, scale });
 
-      // Extract lightweight text spans for text selection and search highlighting.
+      if (prevRevRef.current > 0 && docRev !== prevRevRef.current) {
+        setJustUpdated(true);
+        setTimeout(() => setJustUpdated(false), 650);
+      }
+      prevRevRef.current = docRev;
+
       try {
         const tc = await p.getTextContent();
         if (cancelled) return;
-        const pdfjs = await import('pdfjs-dist');
         const spans = [];
         for (const item of tc.items) {
           if (!item.str) continue;
           const tx = pdfjs.Util.transform(cssVp.transform, item.transform);
           const fontHeight = Math.hypot(tx[2], tx[3]) || Math.abs(item.height * scale) || 12;
+          const fontSizePt = Math.hypot(item.transform[2], item.transform[3]) || Math.abs(item.height) || 12;
           const left = tx[4];
           const top = tx[5] - fontHeight;
           const width = Math.max(4, (item.width || 0) * scale);
-          spans.push({ str: item.str, left, top, width, height: fontHeight * 1.1 });
+          spans.push({
+            str: item.str, left, top, width, height: fontHeight * 1.15,
+            fontName: item.fontName || '', fontSizePt,
+          });
         }
         setTextItems(spans);
+        const lines = groupEditableLines(spans, tc.styles, cssVp.width, cssVp.height);
+        setEditableLines(lines);
+        onLinesDetected?.(lines.length);
       } catch {
-        if (!cancelled) setTextItems([]);
+        if (!cancelled) { setTextItems([]); setEditableLines([]); onLinesDetected?.(0); }
       }
     })().catch(() => { /* cancelled render race on fast navigation */ });
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [page, zoom, fitMode, containerWidth, containerHeight, pageCount, bytes]);
+  }, [pdfDoc, docRev, page, zoom, fitMode, containerWidth, containerHeight]);
 
-  // Desktop sidebar thumbnails (capped at 100 renders; full Page Grid handles large docs).
+  // Virtualized desktop thumbnails: builds lightweight buttons for all pages
+  // (up to 500) and renders canvases lazily via IntersectionObserver only when
+  // scrolled into view so large documents open and edit instantaneously.
   useEffect(() => {
     let cancelled = false;
     const host = thumbsRef.current;
-    const pdf = pdfRef.current;
-    if (!showThumbs || !pdf || !host) return;
-    (async () => {
-      host.innerHTML = '';
-      const limit = Math.min(pdf.numPages, 100);
-      for (let i = 0; i < limit; i++) {
-        if (cancelled) return;
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'thumb';
-        btn.setAttribute('aria-label', `Go to page ${i + 1}`);
-        if (i === page) btn.setAttribute('aria-current', 'true');
-        btn.onclick = () => onPageChange(i);
-        const label = document.createElement('span');
-        label.textContent = String(i + 1);
-        btn.appendChild(label);
-        host.appendChild(btn);
+    if (!showThumbs || !pdfDoc || !host) return undefined;
+    host.innerHTML = '';
+
+    const rendered = new Set();
+    const queue = [];
+    let pumping = false;
+
+    const pump = async () => {
+      if (pumping || cancelled) return;
+      pumping = true;
+      const pdfjs = await import('pdfjs-dist');
+      const annotMode = pdfjs.AnnotationMode?.ENABLE_FORMS ?? 2;
+      while (queue.length && !cancelled) {
+        const { idx, btn } = queue.shift();
+        if (rendered.has(idx)) continue;
+        rendered.add(idx);
         try {
-          const p = await pdf.getPage(i + 1);
+          const p = await pdfDoc.getPage(idx + 1);
+          if (cancelled) break;
           const vp = p.getViewport({ scale: 0.17 });
           const c = document.createElement('canvas');
           c.width = Math.round(vp.width);
           c.height = Math.round(vp.height);
-          await p.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
-          if (!cancelled) btn.prepend(c);
+          const ctx = c.getContext('2d');
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillRect(0, 0, c.width, c.height);
+          await p.render({ canvasContext: ctx, viewport: vp, annotationMode: annotMode }).promise;
+          if (!cancelled) {
+            const ph = btn.querySelector('.thumb-ph');
+            if (ph) ph.replaceWith(c);
+            else btn.prepend(c);
+          }
         } catch { /* thumbnail failure never blocks viewer */ }
       }
-      if (pdf.numPages > limit) {
-        const note = document.createElement('span');
-        note.className = 'mono thumb-more';
-        note.textContent = `+${pdf.numPages - limit} more`;
-        host.appendChild(note);
-      }
-    })();
-    return () => { cancelled = true; };
+      pumping = false;
+    };
+
+    const observer = typeof IntersectionObserver !== 'undefined'
+      ? new IntersectionObserver((entries) => {
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue;
+          const idx = Number(entry.target.dataset.pageIdx);
+          if (!rendered.has(idx)) {
+            queue.push({ idx, btn: entry.target });
+            observer.unobserve(entry.target);
+          }
+        }
+        if (queue.length) pump();
+      }, { root: host, rootMargin: '220px 0px' })
+      : null;
+
+    const frag = document.createDocumentFragment();
+    for (let i = 0; i < pdfDoc.numPages; i++) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'thumb';
+      btn.dataset.pageIdx = String(i);
+      btn.setAttribute('aria-label', `Go to page ${i + 1}`);
+      if (i === page) btn.setAttribute('aria-current', 'true');
+      btn.onclick = () => onPageChange(i);
+      const ph = document.createElement('span');
+      ph.className = 'thumb-ph';
+      ph.setAttribute('aria-hidden', 'true');
+      const label = document.createElement('span');
+      label.textContent = String(i + 1);
+      btn.appendChild(ph);
+      btn.appendChild(label);
+      frag.appendChild(btn);
+      if (observer) observer.observe(btn);
+      else if (i < 24) queue.push({ idx: i, btn });
+    }
+    host.appendChild(frag);
+    if (!observer && queue.length) pump();
+
+    return () => {
+      cancelled = true;
+      observer?.disconnect();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pageCount, bytes, showThumbs]);
+  }, [pdfDoc, docRev, showThumbs]);
 
   // Update active thumbnail marker cheaply without re-rendering canvases.
   useEffect(() => {
@@ -299,22 +489,15 @@ export default function Viewer({
     };
   }, []);
 
-  // Layer pointer handlers for rect / draw / creating a new placement box.
   const onLayerDown = (e) => {
     if (mode === 'view') return;
     if (e.target !== e.currentTarget) return;
     e.currentTarget.setPointerCapture?.(e.pointerId);
     const p = fracFromEvent(e, e.currentTarget);
-    if (mode === 'box') {
-      setDrag({ start: p, end: p, kind: 'box' });
-    } else if (mode === 'rect') {
-      setDrag({ start: p, end: p, kind: 'rect' });
-    } else if (mode === 'crop') {
-      setDrag({ start: p, end: p, kind: 'crop' });
-    } else if (mode === 'draw') {
-      drawPoints.current = [p];
-      setDrawTick((t) => t + 1);
-    }
+    if (mode === 'box') setDrag({ start: p, end: p, kind: 'box' });
+    else if (mode === 'rect') setDrag({ start: p, end: p, kind: 'rect' });
+    else if (mode === 'crop') setDrag({ start: p, end: p, kind: 'crop' });
+    else if (mode === 'draw') { drawPoints.current = [p]; setDrawTick((t) => t + 1); }
   };
 
   const onLayerMove = (e) => {
@@ -336,7 +519,6 @@ export default function Viewer({
         if (w > 0.02 && h > 0.015) {
           onBoxChange?.({ x, y, w, h });
         } else {
-          // Single tap/click moves the existing box's top-left corner to the clicked spot.
           const bw = box?.w || 0.32;
           const bh = box?.h || 0.1;
           onBoxChange?.({
@@ -359,14 +541,12 @@ export default function Viewer({
     }
   };
 
-  // Dragging / resizing the live placement box directly on the page.
   const startBoxTransform = (e, action) => {
     e.stopPropagation();
     const layer = e.currentTarget.closest('.pick-layer');
     if (!layer || !box) return;
     e.currentTarget.setPointerCapture?.(e.pointerId);
-    const startPt = fracFromEvent(e, layer);
-    setBoxDrag({ action, startPt, orig: { ...box }, layer });
+    setBoxDrag({ action, startPt: fracFromEvent(e, layer), orig: { ...box }, layer });
   };
 
   const moveBoxTransform = (e) => {
@@ -400,7 +580,6 @@ export default function Viewer({
     }
   };
 
-  // Interactive 4-corner Crop frame dragging.
   const startCropTransform = (e, handle) => {
     e.stopPropagation();
     const layer = e.currentTarget.closest('.pick-layer');
@@ -460,7 +639,7 @@ export default function Viewer({
         {loadingDoc && (
           <div className="viewer-loading" role="status">Loading PDF pages on your device...</div>
         )}
-        <div className="page-holder">
+        <div className={`page-holder ${justUpdated ? 'canvas-updated' : ''}`} data-doc-rev={docRev}>
           <canvas ref={canvasRef} className="page" aria-label={`PDF page ${page + 1} of ${pageCount || '...'}`} />
 
           {/* Selectable text & search highlight layer */}
@@ -492,14 +671,57 @@ export default function Viewer({
             </div>
           )}
 
+          {/* Full-page live preview overlay (watermark, headers, footers, Bates) */}
+          {pageOverlay && (
+            <div className="page-live-overlay" aria-hidden="true">
+              {pageOverlay}
+            </div>
+          )}
+
           {/* Interactive overlay layer */}
           <div
-            className={`pick-layer ${mode !== 'view' ? 'active-mode' : ''} ${mode === 'rect' || mode === 'draw' || mode === 'crop' ? 'crosshair' : ''}`}
+            className={`pick-layer ${mode !== 'view' && mode !== 'edit-text' ? 'active-mode' : ''} ${mode === 'edit-text' ? 'edit-text-mode' : ''} ${mode === 'rect' || mode === 'draw' || mode === 'crop' ? 'crosshair' : ''}`}
             onPointerDown={onLayerDown}
             onPointerMove={onLayerMove}
             onPointerUp={onLayerUp}
           >
-            {/* Committed freehand strokes + active stroke */}
+            {/* Clickable existing text lines for Edit text mode */}
+            {mode === 'edit-text' && editableLines.map((line) => {
+              const isSelected = selectedLineId === line.id;
+              return (
+                <button
+                  key={line.id}
+                  type="button"
+                  className={`editable-line ${isSelected ? 'selected' : ''}`}
+                  aria-label={`Edit text: ${line.text}`}
+                  aria-pressed={isSelected}
+                  style={{
+                    left: `${line.rect.x * 100}%`,
+                    top: `${line.rect.y * 100}%`,
+                    width: `${line.rect.w * 100}%`,
+                    height: `${line.rect.h * 100}%`,
+                  }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    const sampled = sampleCanvasColors(canvasRef.current, line.rect);
+                    onSelectTextLine?.({ ...line, ...sampled });
+                  }}
+                >
+                  {isSelected && editLinePreview && (
+                    <span className="edit-line-preview" style={{
+                      background: editLinePreview.bgColor,
+                      color: editLinePreview.color,
+                      fontFamily: editLinePreview.cssFont,
+                      fontWeight: editLinePreview.bold ? 700 : 400,
+                      fontStyle: editLinePreview.italic ? 'italic' : 'normal',
+                      fontSize: `${Math.max(9, Math.round(editLinePreview.size * (pageViewport?.scale || 1)))}px`,
+                    }}>
+                      {editLinePreview.text || '\u00A0'}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
             {(strokes.length > 0 || drawPoints.current.length > 1) && (
               <svg
                 className="stroke-overlay"
@@ -531,7 +753,6 @@ export default function Viewer({
               </svg>
             )}
 
-            {/* Staged redaction boxes on current page */}
             {stagedRects.map((sr, i) => (
               <div
                 key={i}
@@ -558,22 +779,23 @@ export default function Viewer({
               </div>
             ))}
 
-            {/* Selected annotation rectangle */}
             {mode === 'rect' && rect && !drag && (
               <div
-                className="selected-rect"
+                className={`selected-rect markup-${markupStyle}`}
                 style={{
                   left: `${rect.x * 100}%`,
                   top: `${rect.y * 100}%`,
                   width: `${rect.w * 100}%`,
                   height: `${rect.h * 100}%`,
                   borderColor: drawColor,
-                  background: `${drawColor}33`,
+                  background: markupStyle === 'highlight' ? `${drawColor}55` : 'transparent',
                 }}
-              />
+              >
+                {markupStyle === 'underline' && <span className="markup-line underline" style={{ background: drawColor }} />}
+                {markupStyle === 'strikeout' && <span className="markup-line strikeout" style={{ background: drawColor }} />}
+              </div>
             )}
 
-            {/* Live draggable & resizable placement box */}
             {mode === 'box' && box && (
               <div
                 className="live-box"
@@ -598,7 +820,6 @@ export default function Viewer({
               </div>
             )}
 
-            {/* Live interactive crop frame */}
             {mode === 'crop' && cropRect && (
               <>
                 <div className="crop-mask" style={{ top: 0, left: 0, right: 0, height: `${cropRect.y * 100}%` }} />
@@ -630,7 +851,6 @@ export default function Viewer({
               </>
             )}
 
-            {/* Active drag rubber-band */}
             {drag && (
               <span
                 className="drag-box"

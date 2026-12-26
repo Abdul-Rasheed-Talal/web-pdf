@@ -212,21 +212,28 @@ function RotatePanel({ doc, page, pageCount, replaceDoc, run, busy }) {
   );
 }
 
-function CropPanel({ doc, page, pageCount, cropRect, onCropChange, replaceDoc, run, busy }) {
+function CropPanel({ doc, page, pageCount, apiRef, cropRect, onCropChange, replaceDoc, run, busy }) {
   const [unit, setUnit] = useState('%');
   const [scope, setScope] = useState('current');
   const [range, setRange] = useState('1');
   const [pageSize, setPageSize] = useState(null);
 
+  // Use the already-loaded PDF.js page size (instant on 500-page docs) instead
+  // of re-parsing the full PDF with pdf-lib on every page turn.
   useEffect(() => {
     let live = true;
-    if (doc) {
+    if (!doc) return undefined;
+    if (apiRef?.current?.getPageSizePt) {
+      apiRef.current.getPageSizePt(page)
+        .then((sz) => { if (live) setPageSize(sz); })
+        .catch(() => { if (live) setPageSize(null); });
+    } else {
       ops().then(({ inspectPdf }) => inspectPdf(doc.bytes))
         .then((info) => { if (live) setPageSize(info.pageSizes[page] || info.pageSizes[0] || null); })
         .catch(() => { if (live) setPageSize(null); });
     }
     return () => { live = false; };
-  }, [doc, page]);
+  }, [doc, page, apiRef]);
 
   const widthMm = pageSize ? pageSize.width * 25.4 / 72 : 210;
   const heightMm = pageSize ? pageSize.height * 25.4 / 72 : 297;
@@ -316,8 +323,9 @@ function CropPanel({ doc, page, pageCount, cropRect, onCropChange, replaceDoc, r
               right: Math.max(0, 1 - cr.x - cr.w),
             },
           });
+          onCropChange({ x: 0.05, y: 0.05, w: 0.9, h: 0.9 });
           replaceDoc(out, `${baseName(doc.name)}-cropped.pdf`,
-            'Cropped. Page box resized; content outside it is hidden, not deleted.');
+            'Cropped live. Page box resized; content outside it is hidden, not deleted.');
         })}>
         Crop {scope === 'current' ? `page ${page + 1}` : scope === 'range' ? 'selected pages' : `${scope} pages`}
       </button>

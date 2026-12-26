@@ -28,6 +28,8 @@ export function BrandMark({ size = 24 }) {
 export function ToolIcon({ name, size = 18 }) {
   const p = { ...base, width: size, height: size };
   switch (name) {
+    case 'edit-text':
+      return <svg {...p}><path d="M4 6h10M9 6v12M6 18h6M15 14l4.5-4.5 2 2L17 16h-2v-2z" /></svg>;
     case 'add-text':
       return <svg {...p}><path d="M5 6h14M12 6v13M8 19h8" /></svg>;
     case 'insert-image':

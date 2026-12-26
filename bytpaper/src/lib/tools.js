@@ -20,6 +20,15 @@ export const TOOL_CATEGORIES = [
 export const TOOLS = [
   // Edit & markup
   {
+    id: 'edit-text', slug: 'edit-pdf-text', category: 'edit', name: 'Edit text', verb: 'Edit existing text in a PDF',
+    shortDesc: 'Click any existing text line on the page to modify, replace, or delete it.',
+    title: 'Edit existing PDF text on-device, no upload | Bytpaper by Bytellia',
+    description: 'Click directly on existing text in a PDF to fix typos, replace lines, or delete text in your browser with automatic background and font matching. No upload, no watermark.',
+    intro: 'Click or tap any existing text line directly on the PDF page. Bytpaper detects the line text, font style, size, and page background colour so you can edit or delete it with live on-page preview.',
+    steps: ['Open your PDF and click any highlighted text line on the page.', 'Modify or clear the text, and fine-tune font, size, or colours if needed.', 'Apply to update the PDF live. Enable "Erase original text underneath" to permanently remove old text from search and extraction.'],
+    note: 'Default fast mode keeps the page crisp vector by covering the original text box with the sampled background colour and writing your edited text on top (old text underneath may still be extractable). Enable "Erase original text underneath" to permanently destroy the old text on that page before writing crisp replacement text.',
+  },
+  {
     id: 'add-text', slug: 'add-text-to-pdf', category: 'edit', name: 'Add text', verb: 'Add text to a PDF',
     shortDesc: 'Type English or Urdu/Arabic Nastaliq text anywhere on a page.',
     title: 'Add text to a PDF (overlay) | Bytpaper by Bytellia',

@@ -17,6 +17,7 @@ function SignPanel({ doc, page, box, setLivePreview, replaceDoc, run, busy }) {
   const [padPreviewUrl, setPadPreviewUrl] = useState('');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
+  const [lastAudit, setLastAudit] = useState(null);
   const padRef = useRef(null);
   const drawing = useRef(false);
 
@@ -190,13 +191,17 @@ function SignPanel({ doc, page, box, setLivePreview, replaceDoc, run, busy }) {
             signerName: name,
             signerEmail: email,
           });
-          download(bytes, `${baseName(doc.name)}-signed.pdf`);
-          download(auditJson, `${baseName(doc.name)}-signature-audit.json`, 'application/json');
+          setLastAudit({ bytes: auditJson, name: `${baseName(doc.name)}-signature-audit.json` });
           replaceDoc(bytes, `${baseName(doc.name)}-signed.pdf`,
-            'Signed PDF and SHA-256 audit JSON downloaded. The audit record is also embedded in the PDF.');
+            `Signature placed on page ${page + 1} with embedded SHA-256 audit record.`);
         })}>
-        Sign page {page + 1} &amp; download
+        Place signature on page {page + 1}
       </button>
+      {lastAudit && (
+        <button type="button" className="btn block" onClick={() => download(lastAudit.bytes, lastAudit.name, 'application/json')}>
+          Download signature audit JSON
+        </button>
+      )}
     </>
   );
 }

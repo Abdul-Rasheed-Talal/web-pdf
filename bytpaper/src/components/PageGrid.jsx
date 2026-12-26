@@ -1,5 +1,71 @@
-import React, { useEffect, useState, useRef } from 'react';
+import React, { useEffect, useState, useRef, memo } from 'react';
 import { ToolIcon } from './Icons.jsx';
+
+// On-demand lazy thumbnail canvas powered by IntersectionObserver so even a
+// 500-page document renders smoothly on phones without flooding memory.
+const LazyGridThumb = memo(function LazyGridThumb({ pdfDoc, srcIndex, extraRot }) {
+  const hostRef = useRef(null);
+  const canvasRef = useRef(null);
+  const [ready, setReady] = useState(false);
+
+  useEffect(() => {
+    setReady(false);
+    const el = hostRef.current;
+    if (!pdfDoc || !el) return undefined;
+    let cancelled = false;
+    let rendered = false;
+
+    const renderNow = async () => {
+      if (rendered || cancelled) return;
+      rendered = true;
+      try {
+        const pdfjs = await import('pdfjs-dist');
+        const annotMode = pdfjs.AnnotationMode?.ENABLE_FORMS ?? 2;
+        const p = await pdfDoc.getPage(srcIndex + 1);
+        if (cancelled) return;
+        const vp = p.getViewport({ scale: 0.34 });
+        const canvas = canvasRef.current;
+        if (!canvas) return;
+        canvas.width = Math.round(vp.width);
+        canvas.height = Math.round(vp.height);
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        await p.render({ canvasContext: ctx, viewport: vp, annotationMode: annotMode }).promise;
+        if (!cancelled) setReady(true);
+      } catch { /* fallback placeholder remains visible */ }
+    };
+
+    if (typeof IntersectionObserver === 'undefined') {
+      renderNow();
+      return () => { cancelled = true; };
+    }
+
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((e) => e.isIntersecting)) {
+        observer.disconnect();
+        renderNow();
+      }
+    }, { rootMargin: '260px' });
+    observer.observe(el);
+
+    return () => {
+      cancelled = true;
+      observer.disconnect();
+    };
+  }, [pdfDoc, srcIndex]);
+
+  return (
+    <span ref={hostRef} className="grid-thumb-box">
+      <canvas
+        ref={canvasRef}
+        className={`grid-thumb-canvas ${ready ? 'ready' : ''}`}
+        style={{ transform: extraRot ? `rotate(${extraRot}deg)` : undefined }}
+      />
+      {!ready && <span className="grid-thumb-placeholder mono">Page {srcIndex + 1}</span>}
+    </span>
+  );
+});
 
 // Lazy-loaded full visual Page Grid for dragging, multi-selecting, rotating,
 // duplicating, inserting blank pages/PDFs, extracting, and deleting pages.
@@ -7,22 +73,19 @@ export default function PageGrid({
   doc, pageCount, activePage, busy,
   onPageCount, onJumpToPage, onApplyOrder, onInsertBlank, onInsertPdf, onExtractSelected, onReverseAll,
 }) {
+  const [pdfDoc, setPdfDoc] = useState(null);
   const [localCount, setLocalCount] = useState(pageCount || 0);
   const [items, setItems] = useState([]);
   const [selected, setSelected] = useState(new Set());
-  const [thumbs, setThumbs] = useState({});
   const [dragPos, setDragPos] = useState(null);
   const [overPos, setOverPos] = useState(null);
   const insertPdfRef = useRef(null);
 
-  // Load doc.bytes directly via PDF.js so edits, blank-page inserts, and Undo/Redo
-  // in Grid mode immediately update pageCount and re-render fresh thumbnails.
   useEffect(() => {
     let cancelled = false;
     let loadingTask = null;
     if (!doc?.bytes) return undefined;
     setSelected(new Set());
-    setThumbs({});
 
     (async () => {
       try {
@@ -38,6 +101,7 @@ export default function PageGrid({
         const pdf = await loadingTask.promise;
         if (cancelled) { loadingTask.destroy().catch(() => {}); return; }
         const count = pdf.numPages;
+        setPdfDoc(pdf);
         setLocalCount(count);
         onPageCount?.(count);
         setItems(Array.from({ length: count }, (_, i) => ({
@@ -45,27 +109,7 @@ export default function PageGrid({
           srcIndex: i,
           extraRot: 0,
         })));
-
-        const limit = Math.min(count, 120);
-        for (let i = 0; i < limit; i++) {
-          if (cancelled) return;
-          try {
-            const p = await pdf.getPage(i + 1);
-            const vp = p.getViewport({ scale: 0.34 });
-            const c = document.createElement('canvas');
-            c.width = Math.round(vp.width);
-            c.height = Math.round(vp.height);
-            const ctx = c.getContext('2d');
-            ctx.fillStyle = '#FFFFFF';
-            ctx.fillRect(0, 0, c.width, c.height);
-            await p.render({ canvasContext: ctx, viewport: vp }).promise;
-            if (!cancelled) {
-              const url = c.toDataURL('image/jpeg', 0.8);
-              setThumbs((prev) => ({ ...prev, [i]: url }));
-            }
-          } catch { /* ignore individual thumbnail error */ }
-        }
-      } catch { /* fallback to passed pageCount */ }
+      } catch { /* keep fallback count */ }
     })();
 
     return () => {
@@ -163,7 +207,7 @@ export default function PageGrid({
             onClick={() => insertPdfRef.current?.click()}>
             <ToolIcon name="upload" size={15} /> Insert PDF
           </button>
-          <button type="button" className="btn small" disabled={busy || pageCount < 2}
+          <button type="button" className="btn small" disabled={busy || effectiveCount < 2}
             onClick={onReverseAll}>
             Reverse order
           </button>
@@ -251,17 +295,7 @@ export default function PageGrid({
                 aria-label={`Open page ${it.srcIndex + 1} in canvas`}
                 onClick={() => onJumpToPage(it.srcIndex)}
               >
-                {thumbs[it.srcIndex] ? (
-                  <img
-                    src={thumbs[it.srcIndex]}
-                    alt={`Page ${it.srcIndex + 1} preview`}
-                    width={160}
-                    height={226}
-                    style={{ transform: it.extraRot ? `rotate(${it.extraRot}deg)` : undefined }}
-                  />
-                ) : (
-                  <span className="grid-thumb-placeholder mono">Page {it.srcIndex + 1}</span>
-                )}
+                <LazyGridThumb pdfDoc={pdfDoc} srcIndex={it.srcIndex} extraRot={it.extraRot} />
               </button>
 
               <div className="grid-card-actions">

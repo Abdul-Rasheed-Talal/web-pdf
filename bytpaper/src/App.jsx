@@ -15,10 +15,20 @@ const SecurityExportPanels = lazy(() => import('./components/panels/SecurityExpo
 const MAX_BYTES = 100 * 1024 * 1024;
 const WARN_BYTES = 50 * 1024 * 1024;
 const MAX_HISTORY = 25;
+const MAX_HISTORY_BYTES = 180 * 1024 * 1024; // Keeps RAM bounded on 50-100 MB PDFs
+
+function pushHistory(stack, item) {
+  const next = [...stack.slice(-(MAX_HISTORY - 1)), item];
+  let total = next.reduce((sum, s) => sum + (s?.bytes?.length || 0), 0);
+  while (next.length > 2 && total > MAX_HISTORY_BYTES) {
+    total -= next.shift()?.bytes?.length || 0;
+  }
+  return next;
+}
 
 export default function App() {
   const initialTool = new URLSearchParams(location.search).get('tool');
-  const [tool, setTool] = useState(toolById(initialTool) ? initialTool : 'add-text');
+  const [tool, setTool] = useState(toolById(initialTool) ? initialTool : 'edit-text');
   const [doc, setDoc] = useState(null); // { bytes, name }
   const [page, setPage] = useState(0);
   const [pageCount, setPageCount] = useState(0);
@@ -37,6 +47,9 @@ export default function App() {
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
   const [dragging, setDragging] = useState(false);
+  const [editCount, setEditCount] = useState(0);
+  const [toast, setToast] = useState(null); // { id, msg, canUndo }
+  const toastTimerRef = useRef(null);
 
   const [undoStack, setUndoStack] = useState([]);
   const [redoStack, setRedoStack] = useState([]);
@@ -51,14 +64,21 @@ export default function App() {
   const [drawColor, setDrawColor] = useState('#65A30D');
   const [drawWidth, setDrawWidth] = useState(2);
   const [annotateMode, setAnnotateMode] = useState('rect');
+  const [markupStyle, setMarkupStyle] = useState('highlight');
   const [redactionsByPage, setRedactionsByPage] = useState({});
   const [livePreview, setLivePreview] = useState(null);
+  const [pageOverlay, setPageOverlay] = useState(null);
+  const [selectedLine, setSelectedLine] = useState(null);
+  const [detectedLineCount, setDetectedLineCount] = useState(0);
+  const [editLinePreview, setEditLinePreview] = useState(null);
   const [extraFiles, setExtraFiles] = useState([]);
 
   // Search state
   const [searchQuery, setSearchQuery] = useState('');
   const [searchHits, setSearchHits] = useState(null);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [searchProgress, setSearchProgress] = useState('');
+  const searchCancelRef = useRef(false);
 
   // Opt-in local recents
   const [remember, setRemember] = useState(() => {
@@ -80,8 +100,23 @@ export default function App() {
     recentsStore()?.list().then(setRecents).catch(() => setRecents([]));
   }, [remember]);
 
+  useEffect(() => {
+    setSelectedLine(null);
+    setEditLinePreview(null);
+  }, [page]);
+
+  const showToast = useCallback((msg, canUndo = false) => {
+    clearTimeout(toastTimerRef.current);
+    setToast({ id: Date.now(), msg, canUndo });
+    toastTimerRef.current = setTimeout(() => setToast(null), 5000);
+  }, []);
+
   const fail = useCallback((e) => { setError(e?.message || String(e)); setNotice(''); }, []);
-  const succeed = useCallback((msg) => { setNotice(msg); setError(''); }, []);
+  const succeed = useCallback((msg, canUndo = false) => {
+    setNotice(msg);
+    setError('');
+    showToast(msg, canUndo);
+  }, [showToast]);
 
   const openSheet = (name, triggerEl) => {
     sheetTriggerRef.current = triggerEl || document.activeElement;
@@ -96,6 +131,8 @@ export default function App() {
     setTool(id);
     setError('');
     setRect(null);
+    setSelectedLine(null);
+    setEditLinePreview(null);
     if (id === 'organize' && doc) setViewMode('grid');
     else if (viewMode === 'grid' && id !== 'organize') setViewMode('canvas');
     if (id === 'sign') setBox({ x: 0.56, y: 0.74, w: 0.3, h: 0.1 });
@@ -120,21 +157,26 @@ export default function App() {
 
   const replaceDoc = useCallback((bytes, name, msg, { nextPage } = {}) => {
     setDoc((prev) => {
-      if (prev) setUndoStack((s) => [...s.slice(-(MAX_HISTORY - 1)), prev]);
+      if (prev) setUndoStack((s) => pushHistory(s, prev));
       return { bytes, name };
     });
     setRedoStack([]);
+    setEditCount((c) => c + 1);
     if (typeof nextPage === 'number') setPage(Math.max(0, nextPage));
     setRect(null);
     setStrokes([]);
-    if (msg) succeed(msg);
+    setSelectedLine(null);
+    setEditLinePreview(null);
+    if (window.innerWidth < 1120) setSheet(null);
+    if (msg) succeed(msg, true);
   }, [succeed]);
 
   const undo = useCallback(() => {
     if (!undoStack.length || !doc || busy) return;
     const prev = undoStack[undoStack.length - 1];
     setUndoStack((s) => s.slice(0, -1));
-    setRedoStack((s) => [...s.slice(-(MAX_HISTORY - 1)), doc]);
+    setRedoStack((s) => pushHistory(s, doc));
+    setEditCount((c) => Math.max(0, c - 1));
     setDoc(prev);
     succeed('Undone.');
   }, [undoStack, doc, busy, succeed]);
@@ -143,7 +185,8 @@ export default function App() {
     if (!redoStack.length || !doc || busy) return;
     const next = redoStack[redoStack.length - 1];
     setRedoStack((s) => s.slice(0, -1));
-    setUndoStack((s) => [...s.slice(-(MAX_HISTORY - 1)), doc]);
+    setUndoStack((s) => pushHistory(s, doc));
+    setEditCount((c) => c + 1);
     setDoc(next);
     succeed('Redone.');
   }, [redoStack, doc, busy, succeed]);
@@ -187,6 +230,7 @@ export default function App() {
     }
     setDoc({ bytes, name });
     setPage(0);
+    setEditCount(0);
     setUndoStack([]);
     setRedoStack([]);
     setRedactionsByPage({});
@@ -289,8 +333,15 @@ export default function App() {
 
   const runSearch = async () => {
     if (!searchQuery.trim() || !apiRef.current) { setSearchHits(null); return; }
+    searchCancelRef.current = false;
+    setSearchProgress('Searching...');
     try {
-      const texts = await apiRef.current.extractText();
+      const texts = await apiRef.current.extractText(
+        (done, total) => setSearchProgress(`Searching ${done}/${total}...`),
+        () => searchCancelRef.current
+      );
+      setSearchProgress('');
+      if (searchCancelRef.current) return;
       const q = searchQuery.trim().toLowerCase();
       const hits = texts
         .map((t, i) => ({ page: i, count: t.toLowerCase().split(q).length - 1 }))
@@ -302,21 +353,29 @@ export default function App() {
       } else {
         succeed('No matches in extractable text. Scanned pages have no text layer to search.');
       }
-    } catch (e) { fail(e); }
+    } catch (e) { setSearchProgress(''); fail(e); }
   };
 
   // Determine canvas interaction mode from active tool.
   const canvasMode = (
-    tool === 'add-text' || tool === 'sign' || tool === 'insert-image' || tool === 'shapes'
-      ? 'box'
-      : tool === 'crop'
-        ? 'crop'
-        : tool === 'redact'
-          ? 'rect'
-          : tool === 'annotate'
-            ? annotateMode
-            : 'view'
+    tool === 'edit-text'
+      ? 'edit-text'
+      : tool === 'add-text' || tool === 'sign' || tool === 'insert-image' || tool === 'shapes'
+        ? 'box'
+        : tool === 'crop'
+          ? 'crop'
+          : tool === 'redact'
+            ? 'rect'
+            : tool === 'annotate'
+              ? annotateMode
+              : 'view'
   );
+
+  const handleSelectTextLine = useCallback((line) => {
+    setSelectedLine(line);
+    // On tablet/mobile where inspector is a drawer, open Options right away so the user can type immediately.
+    if (window.innerWidth < 1120) setSheet('options');
+  }, []);
 
   const handleRectSelect = (r) => {
     if (tool === 'redact') {
@@ -342,9 +401,11 @@ export default function App() {
     tool, doc, page, pageCount, box, cropRect, onCropChange: setCropRect,
     rect, strokes, clearStrokes: () => setStrokes([]),
     drawColor, setDrawColor, drawWidth, setDrawWidth,
-    annotateMode, setAnnotateMode,
+    annotateMode, setAnnotateMode, markupStyle, setMarkupStyle,
     redactionsByPage, clearRedactions: () => setRedactionsByPage({}), removeRedaction,
-    setLivePreview, viewMode, setViewMode,
+    selectedLine, clearSelectedLine: () => { setSelectedLine(null); setEditLinePreview(null); },
+    detectedLineCount, setEditLinePreview,
+    setLivePreview, setPageOverlay, viewMode, setViewMode,
     extraFiles, setExtraFiles, addExtra: () => extraInputRef.current?.click(),
     replaceDoc, run, busy, fail, succeed, apiRef,
     openBytes: (b, n) => openBytes(b, n, { remember: false }),
@@ -432,11 +493,11 @@ export default function App() {
             <button
               type="button"
               className="btn signal small top-save"
-              onClick={() => download(doc.bytes, doc.name)}
+              onClick={() => { download(doc.bytes, doc.name); setEditCount(0); succeed(`Downloaded ${doc.name}.`); }}
               aria-label="Download edited PDF"
             >
               <ToolIcon name="download" size={16} />
-              <span>Save PDF</span>
+              <span>{editCount > 0 ? `Save PDF (${editCount})` : 'Save PDF'}</span>
             </button>
           )}
           <ThemeToggle />
@@ -531,7 +592,10 @@ export default function App() {
               <div className="doc-toolbar" role="toolbar" aria-label="Document controls">
                 <div className="doc-meta-block">
                   <span className="doc-name" title={doc.name}>{doc.name}</span>
-                  <span className="mono doc-stats">{fmtSize(doc.bytes.length)} | {pageCount || '...'}p</span>
+                  <span className="mono doc-stats">
+                    {fmtSize(doc.bytes.length)} | {pageCount || '...'}p
+                    {editCount > 0 && <span className="edit-pill"> | {editCount} edit{editCount > 1 ? 's' : ''} live</span>}
+                  </span>
                 </div>
 
                 <div className="toolbar-group">
@@ -670,7 +734,14 @@ export default function App() {
                     onChange={(e) => setSearchQuery(e.target.value)}
                     onKeyDown={(e) => { if (e.key === 'Enter') runSearch(); }}
                   />
-                  <button type="button" className="btn small primary" onClick={runSearch}>Search</button>
+                  <button type="button" className="btn small primary" onClick={runSearch} disabled={!!searchProgress}>
+                    {searchProgress || 'Search'}
+                  </button>
+                  {searchProgress && (
+                    <button type="button" className="btn small" onClick={() => { searchCancelRef.current = true; setSearchProgress(''); }}>
+                      Cancel
+                    </button>
+                  )}
                   {searchHits && searchHits.length > 0 && (
                     <div className="search-chips">
                       {searchHits.slice(0, 10).map((h) => (
@@ -761,7 +832,13 @@ export default function App() {
                       onDraw={(pts) => setStrokes((s) => [...s, pts])}
                       drawColor={drawColor}
                       drawWidth={drawWidth}
+                      markupStyle={markupStyle}
+                      selectedLineId={selectedLine?.id ?? null}
+                      onSelectTextLine={handleSelectTextLine}
+                      onLinesDetected={setDetectedLineCount}
+                      editLinePreview={editLinePreview}
                       livePreview={livePreview}
+                      pageOverlay={pageOverlay}
                       searchQuery={searchQuery}
                       showThumbs={showThumbs}
                       onInfo={onViewerInfo}
@@ -771,6 +848,7 @@ export default function App() {
                   </Suspense>
                   <div className="canvas-hint-bar">
                     <span className="mono">
+                      {canvasMode === 'edit-text' && 'Click or tap any outlined text line on the page to edit or delete it.'}
                       {canvasMode === 'box' && 'Drag or resize the live box on the page, or tap anywhere to reposition.'}
                       {canvasMode === 'crop' && 'Drag the crop corners directly on the page to set margins.'}
                       {canvasMode === 'rect' && (tool === 'redact' ? 'Drag over sensitive areas to mark them for permanent redaction.' : 'Drag over text on the page to select an area.')}
@@ -855,12 +933,27 @@ export default function App() {
           type="button"
           className="mobile-bar-btn save-btn"
           disabled={!doc}
-          onClick={() => doc && download(doc.bytes, doc.name)}
+          onClick={() => { if (doc) { download(doc.bytes, doc.name); setEditCount(0); succeed(`Downloaded ${doc.name}.`); } }}
         >
           <ToolIcon name="download" size={18} />
-          <span>Save</span>
+          <span>{editCount > 0 ? `Save (${editCount})` : 'Save'}</span>
         </button>
       </nav>
+
+      {toast && (
+        <div className="toast-bar" role="status" aria-live="polite">
+          <span className="toast-dot" aria-hidden="true" />
+          <span className="toast-msg">{toast.msg}</span>
+          {toast.canUndo && undoStack.length > 0 && (
+            <button type="button" className="btn small toast-undo" onClick={() => { undo(); setToast(null); }}>
+              Undo
+            </button>
+          )}
+          <button type="button" className="icon-btn toast-close" aria-label="Dismiss notification" onClick={() => setToast(null)}>
+            <ToolIcon name="close" size={14} />
+          </button>
+        </div>
+      )}
 
       {/* Mobile & Tablet slide-up / slide-over drawers */}
       {sheet && (
@@ -893,23 +986,43 @@ export default function App() {
                 <div className="mobile-pages-list">
                   <div className="row" style={{ marginBottom: 'var(--space-3)' }}>
                     <button type="button" className="btn small" onClick={() => { setViewMode('grid'); closeSheet(); }}>
-                      Open visual grid
+                      Visual page grid
                     </button>
                     <button type="button" className="btn small" onClick={() => { fileInputRef.current?.click(); closeSheet(); }}>
                       Open another PDF
                     </button>
                   </div>
+                  {pageCount > 24 && (
+                    <label className="field" style={{ marginBottom: 'var(--space-3)' }}>
+                      <span>Jump directly to page (1 to {pageCount})</span>
+                      <input
+                        type="number"
+                        min="1"
+                        max={pageCount}
+                        value={page + 1}
+                        onChange={(e) => {
+                          const v = Number(e.target.value);
+                          if (v >= 1 && v <= pageCount) { setViewMode('canvas'); setPage(v - 1); }
+                        }}
+                      />
+                    </label>
+                  )}
                   <div className="page-pill-grid">
-                    {Array.from({ length: pageCount }, (_, i) => (
-                      <button
-                        key={i}
-                        type="button"
-                        className={`btn small ${page === i ? 'signal' : ''}`}
-                        onClick={() => { setViewMode('canvas'); setPage(i); closeSheet(); }}
-                      >
-                        Page {i + 1}
-                      </button>
-                    ))}
+                    {Array.from({ length: Math.min(pageCount, 60) }, (_, idx) => {
+                      // For large documents (>60 pages), center the pill window around the active page.
+                      const start = pageCount > 60 ? Math.max(0, Math.min(pageCount - 60, page - 29)) : 0;
+                      const i = start + idx;
+                      return (
+                        <button
+                          key={i}
+                          type="button"
+                          className={`btn small ${page === i ? 'signal' : ''}`}
+                          onClick={() => { setViewMode('canvas'); setPage(i); closeSheet(); }}
+                        >
+                          Page {i + 1}
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
               )}

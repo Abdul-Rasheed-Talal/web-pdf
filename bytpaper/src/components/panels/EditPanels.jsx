@@ -3,6 +3,7 @@ import { ops, baseName, NeedDoc } from '../../lib/uiUtils.jsx';
 
 export default function EditPanels(props) {
   switch (props.tool) {
+    case 'edit-text': return <EditTextPanel {...props} />;
     case 'add-text': return <AddTextPanel {...props} />;
     case 'insert-image': return <InsertImagePanel {...props} />;
     case 'shapes': return <ShapesPanel {...props} />;
@@ -12,6 +13,156 @@ export default function EditPanels(props) {
     case 'watermark': return <WatermarkPanel {...props} />;
     default: return null;
   }
+}
+
+function EditTextPanel({
+  doc, page, selectedLine, clearSelectedLine, detectedLineCount,
+  setEditLinePreview, apiRef, replaceDoc, run, busy,
+}) {
+  const [text, setText] = useState('');
+  const [size, setSize] = useState(12);
+  const [family, setFamily] = useState('helvetica');
+  const [bold, setBold] = useState(false);
+  const [italic, setItalic] = useState(false);
+  const [color, setColor] = useState('#0A0A0A');
+  const [bgColor, setBgColor] = useState('#FFFFFF');
+  const [permanentErase, setPermanentErase] = useState(false);
+
+  // Populate editor fields whenever user clicks a text line on the page.
+  useEffect(() => {
+    if (!selectedLine) {
+      setEditLinePreview(null);
+      return;
+    }
+    setText(selectedLine.text || '');
+    setSize(selectedLine.fontSizePt || 12);
+    setFamily(selectedLine.family || 'helvetica');
+    setBold(!!selectedLine.bold);
+    setItalic(!!selectedLine.italic);
+    setColor(selectedLine.color || '#0A0A0A');
+    setBgColor(selectedLine.bgColor || '#FFFFFF');
+  }, [selectedLine, setEditLinePreview]);
+
+  // Live in-place preview right over the selected line on the PDF canvas.
+  useEffect(() => {
+    if (!selectedLine) { setEditLinePreview(null); return undefined; }
+    const cssFont = family === 'times' ? 'Georgia, Times, serif'
+      : family === 'courier' ? 'var(--font-mono)' : 'var(--font-sans)';
+    setEditLinePreview({ text, size, cssFont, bold, italic, color, bgColor });
+    return () => setEditLinePreview(null);
+  }, [selectedLine, text, size, family, bold, italic, color, bgColor, setEditLinePreview]);
+
+  const applyEdit = (overrideText = null) => run(async () => {
+    if (!selectedLine) throw new Error('Click an existing text line on the page first.');
+    const finalText = overrideText !== null ? overrideText : text;
+    const { replaceTextRegion, applyRasterizedRedaction } = await ops();
+    let workingBytes = doc.bytes;
+    let coverColor = bgColor;
+
+    if (permanentErase) {
+      if (!apiRef.current?.renderRedactedPagePng) {
+        throw new Error('Viewer is still loading. Try again in a moment.');
+      }
+      const padFrac = 0.004;
+      const eraseBox = {
+        x: Math.max(0, selectedLine.rect.x - padFrac),
+        y: Math.max(0, selectedLine.rect.y - padFrac),
+        w: Math.min(1, selectedLine.rect.w + padFrac * 2),
+        h: Math.min(1, selectedLine.rect.h + padFrac * 2),
+      };
+      const pngBytes = await apiRef.current.renderRedactedPagePng(page, [eraseBox], bgColor, 2.4);
+      workingBytes = await applyRasterizedRedaction(workingBytes, [{ pageIndex: page, pngBytes }]);
+      coverColor = ''; // Background is already burned clean on the rasterized page.
+    }
+
+    const out = await replaceTextRegion(workingBytes, {
+      pageIndex: page,
+      rect: selectedLine.rect,
+      newText: finalText,
+      size,
+      family,
+      bold,
+      italic,
+      color,
+      bgColor: coverColor,
+    });
+    clearSelectedLine();
+    replaceDoc(out, `${baseName(doc.name)}-edited.pdf`,
+      finalText.trim()
+        ? `Updated text on page ${page + 1}${permanentErase ? ' (old text permanently erased)' : ''}.`
+        : `Deleted text line on page ${page + 1}${permanentErase ? ' (permanently erased)' : ''}.`);
+  });
+
+  return (
+    <>
+      <NeedDoc doc={doc} />
+      {doc && detectedLineCount === 0 && (
+        <p className="honest">
+          No selectable text lines were detected on page {page + 1}. This page may be a scanned image; use Shapes &amp; cover + Add text, or Redact PDF instead.
+        </p>
+      )}
+      {doc && detectedLineCount > 0 && !selectedLine && (
+        <p className="need-doc">
+          <strong>{detectedLineCount} editable text line(s) found on page {page + 1}.</strong> Click or tap any outlined line directly on the PDF to edit or delete it.
+        </p>
+      )}
+      {selectedLine && (
+        <>
+          <p className="mono">Original: "{selectedLine.text.slice(0, 60)}{selectedLine.text.length > 60 ? '...' : ''}"</p>
+          <label className="field"><span>Modified text (clear to delete line)</span>
+            <textarea value={text} onChange={(e) => setText(e.target.value)} />
+          </label>
+          <div className="two-col">
+            <label className="field"><span>Font</span>
+              <select value={family} onChange={(e) => setFamily(e.target.value)}>
+                <option value="helvetica">Sans (Helvetica)</option>
+                <option value="times">Serif (Times)</option>
+                <option value="courier">Mono (Courier)</option>
+              </select>
+            </label>
+            <label className="field"><span>Size: {size}pt</span>
+              <input type="number" min="6" max="72" value={size} onChange={(e) => setSize(Number(e.target.value) || 12)} />
+            </label>
+          </div>
+          <div className="two-col">
+            <label className="field"><span>Text colour</span>
+              <input type="color" value={color} onChange={(e) => setColor(e.target.value)} />
+            </label>
+            <label className="field"><span>Background match</span>
+              <input type="color" value={bgColor} onChange={(e) => setBgColor(e.target.value)} />
+            </label>
+          </div>
+          <div className="row" style={{ marginTop: 'var(--space-3)' }}>
+            <label className="chip-check">
+              <input type="checkbox" checked={bold} onChange={(e) => setBold(e.target.checked)} />
+              <span>Bold</span>
+            </label>
+            <label className="chip-check">
+              <input type="checkbox" checked={italic} onChange={(e) => setItalic(e.target.checked)} />
+              <span>Italic</span>
+            </label>
+          </div>
+          <div className="check-row">
+            <input id="perm-erase" type="checkbox" checked={permanentErase} onChange={(e) => setPermanentErase(e.target.checked)} />
+            <label htmlFor="perm-erase">
+              Permanently erase original text underneath (rasterizes page {page + 1} so old text cannot be searched or extracted; new text stays selectable)
+            </label>
+          </div>
+          <button type="button" className="btn signal block" disabled={busy} onClick={() => applyEdit()}>
+            Apply text edit on page {page + 1}
+          </button>
+          <div className="row" style={{ marginTop: 'var(--space-2)' }}>
+            <button type="button" className="btn small" disabled={busy} onClick={() => applyEdit('')}>
+              Delete this line
+            </button>
+            <button type="button" className="btn small" onClick={clearSelectedLine}>
+              Cancel selection
+            </button>
+          </div>
+        </>
+      )}
+    </>
+  );
 }
 
 function AddTextPanel({ doc, page, box, setLivePreview, replaceDoc, run, busy }) {
@@ -431,8 +582,8 @@ function ShapesPanel({ doc, page, box, setLivePreview, replaceDoc, run, busy }) 
 function AnnotatePanel({
   doc, page, rect, strokes, clearStrokes, replaceDoc, run, busy,
   annotateMode, setAnnotateMode, drawColor, setDrawColor, drawWidth, setDrawWidth,
+  markupStyle, setMarkupStyle,
 }) {
-  const [markupKind, setMarkupKind] = useState('highlight');
   const [note, setNote] = useState('');
 
   const apply = (kind, extra = {}) => run(async () => {
@@ -445,7 +596,7 @@ function AnnotatePanel({
       bytes = await annotate(bytes, { pageIndex: page, kind, color: drawColor, noteText: note, ...extra });
     }
     replaceDoc(bytes, `${baseName(doc.name)}-annotated.pdf`,
-      kind === 'draw' ? 'Freehand drawing saved onto the page.' : `Saved ${kind} annotation into the PDF.`);
+      kind === 'draw' ? 'Freehand drawing applied to page ' + (page + 1) + '.' : `Applied ${kind} annotation to page ${page + 1}.`);
     setNote('');
   });
 
@@ -471,7 +622,7 @@ function AnnotatePanel({
       {annotateMode === 'rect' ? (
         <>
           <label className="field"><span>Markup style</span>
-            <select value={markupKind} onChange={(e) => setMarkupKind(e.target.value)}>
+            <select value={markupStyle} onChange={(e) => setMarkupStyle(e.target.value)}>
               <option value="highlight">Highlight</option>
               <option value="underline">Underline</option>
               <option value="strikeout">Strikeout</option>
@@ -482,8 +633,8 @@ function AnnotatePanel({
             <textarea value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. Confirm this total" />
           </label>
           <button type="button" className="btn signal block" disabled={!doc || busy || !rect}
-            onClick={() => apply(markupKind, { rect })}>
-            Apply {markupKind}
+            onClick={() => apply(markupStyle, { rect })}>
+            Apply {markupStyle}
           </button>
           <button type="button" className="btn block" disabled={!doc || busy || !note.trim()}
             onClick={() => apply('note', { rect: rect || { x: 0.85, y: 0.08 } })}>
@@ -563,7 +714,7 @@ function RedactPanel({
   );
 }
 
-function HeaderFooterPanel({ doc, pageCount, replaceDoc, run, busy }) {
+function HeaderFooterPanel({ doc, page, pageCount, setPageOverlay, replaceDoc, run, busy }) {
   const [tab, setTab] = useState('hf');
   const [hl, setHl] = useState('');
   const [hc, setHc] = useState('');
@@ -576,14 +727,55 @@ function HeaderFooterPanel({ doc, pageCount, replaceDoc, run, busy }) {
   const [marginPt, setMarginPt] = useState(28);
   const [color, setColor] = useState('#525252');
 
-  // Bates state
   const [prefix, setPrefix] = useState('DOC-');
   const [suffix, setSuffix] = useState('');
   const [startAt, setStartAt] = useState(1);
   const [digits, setDigits] = useState(6);
   const [batesPos, setBatesPos] = useState('bottom-right');
 
-  const sampleBates = `${prefix}${String(Math.max(0, startAt)).padStart(Math.max(1, digits), '0')}${suffix}`;
+  const sampleBates = `${prefix}${String(Math.max(0, startAt + page)).padStart(Math.max(1, digits), '0')}${suffix}`;
+
+  // Live preview of headers, footers, or Bates stamp directly on the PDF canvas.
+  useEffect(() => {
+    if (!doc) { setPageOverlay(null); return undefined; }
+    const dateStr = new Date().toISOString().slice(0, 10);
+    const fname = baseName(doc.name);
+    const expand = (s) => String(s || '')
+      .replaceAll('{page}', String(page + 1))
+      .replaceAll('{total}', String(pageCount || 1))
+      .replaceAll('{date}', dateStr)
+      .replaceAll('{filename}', fname);
+    const padPct = `${Math.max(2, Math.min(14, (marginPt / 842) * 100))}%`;
+    const style = { color, fontSize: `${Math.max(9, Math.min(18, fontSize))}px` };
+
+    if (tab === 'hf') {
+      setPageOverlay(
+        <div className="hf-preview-layer" style={{ padding: padPct }}>
+          <div className="hf-row" style={style}>
+            <span>{expand(hl)}</span>
+            <span>{expand(hc)}</span>
+            <span>{expand(hr)}</span>
+          </div>
+          <div className="hf-row" style={style}>
+            <span>{expand(fl)}</span>
+            <span>{expand(fc)}</span>
+            <span>{expand(fr)}</span>
+          </div>
+        </div>
+      );
+    } else {
+      const isTop = batesPos.startsWith('top');
+      const align = batesPos.endsWith('left') ? 'flex-start' : batesPos.endsWith('center') ? 'center' : 'flex-end';
+      setPageOverlay(
+        <div className="hf-preview-layer" style={{ padding: padPct, justifyContent: isTop ? 'flex-start' : 'flex-end' }}>
+          <div className="hf-bates-line mono" style={{ ...style, justifyContent: align }}>
+            <span>{sampleBates}</span>
+          </div>
+        </div>
+      );
+    }
+    return () => setPageOverlay(null);
+  }, [doc, tab, hl, hc, hr, fl, fc, fr, fontSize, marginPt, color, batesPos, sampleBates, page, pageCount, setPageOverlay]);
 
   return (
     <>
@@ -671,7 +863,7 @@ function HeaderFooterPanel({ doc, pageCount, replaceDoc, run, busy }) {
   );
 }
 
-function WatermarkPanel({ doc, replaceDoc, run, busy }) {
+function WatermarkPanel({ doc, page, pageCount, setPageOverlay, replaceDoc, run, busy }) {
   const [text, setText] = useState('DRAFT');
   const [fontSize, setFontSize] = useState(42);
   const [opacity, setOpacity] = useState(18);
@@ -682,6 +874,49 @@ function WatermarkPanel({ doc, replaceDoc, run, busy }) {
   const [startAt, setStartAt] = useState(1);
   const [numPos, setNumPos] = useState('bottom-center');
   const [numFmt, setNumFmt] = useState('Page {page} of {total}');
+
+  // Live watermark and page-number preview directly over the PDF page.
+  useEffect(() => {
+    if (!doc) { setPageOverlay(null); return undefined; }
+    const numLabel = String(numFmt || '{page}')
+      .replaceAll('{page}', String(startAt + page))
+      .replaceAll('{total}', String(pageCount || 1));
+    const isTop = numPos.startsWith('top');
+    const align = numPos.endsWith('left') ? 'flex-start' : numPos.endsWith('right') ? 'flex-end' : 'center';
+    setPageOverlay(
+      <div className="wm-preview-layer">
+        {text.trim() && (
+          tiled ? (
+            <div className="wm-tiled-grid" style={{ color, opacity: opacity / 100 }}>
+              {Array.from({ length: 9 }, (_, i) => (
+                <span key={i} style={{ transform: `rotate(${-angle}deg)`, fontSize: `${Math.max(12, fontSize * 0.55)}px` }}>
+                  {text.trim()}
+                </span>
+              ))}
+            </div>
+          ) : (
+            <span
+              className="wm-center-text"
+              style={{
+                color,
+                opacity: opacity / 100,
+                fontSize: `${Math.max(16, fontSize * 0.85)}px`,
+                transform: `rotate(${-angle}deg)`,
+              }}
+            >
+              {text.trim()}
+            </span>
+          )
+        )}
+        {numbers && (
+          <div className="wm-num-preview" style={{ justifyContent: align, [isTop ? 'top' : 'bottom']: '3%' }}>
+            <span>{numLabel}</span>
+          </div>
+        )}
+      </div>
+    );
+    return () => setPageOverlay(null);
+  }, [doc, text, fontSize, opacity, angle, color, tiled, numbers, startAt, numPos, numFmt, page, pageCount, setPageOverlay]);
 
   return (
     <>

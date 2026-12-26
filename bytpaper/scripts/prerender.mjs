@@ -159,7 +159,7 @@ writeFileSync(join(dist, 'index.html'), shell({
       <h1>Edit PDFs directly in your browser without uploading a byte.</h1>
       <p class="lead">Add text (including Urdu Nastaliq), place images and stamps, draw shapes, annotate, permanently redact, organize pages in a visual grid, fill forms, sign, compress, and encrypt with AES-256. No account and no watermark.</p>
       <div class="cta-row">
-        <a class="btn signal" href="/app/?tool=add-text">Open the PDF editor</a>
+        <a class="btn signal" href="/app/?tool=edit-text">Open the PDF editor</a>
         <a class="btn" href="#tools">Browse all ${TOOLS.length} tools</a>
       </div>
     </div>
