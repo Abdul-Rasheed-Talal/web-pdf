@@ -1,4 +1,6 @@
-# Bytpaper by Bytellia — MVP (local build)
+# Bytpaper by Bytellia
+
+> Repository: `Bytellia/bytpaper` (renamed from `web-pdf`, 2026-12-26). App source in `bytpaper/`.
 
 Private-by-default, honest-by-design PDF tools. Every tool in this MVP runs
 **entirely on the user's device**: no upload, no signup, no watermark.

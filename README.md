@@ -1,15 +1,20 @@
-# Web PDF — by Lit By Bit
+# Bytpaper by Bytellia
 
-Free, private PDF editor in your browser. Merge, reorder, delete and rotate PDF pages.
+> Repository: `Bytellia/bytpaper` (renamed from `web-pdf` on transfer to the Bytellia organization, 2026-12-26).
 
-- No account, no upload — files are processed locally in your browser
-- Built with pdf.js (preview) and pdf-lib (merge/download)
-- Static site — deploy anywhere, including Vercel
+Private-by-default, browser-based PDF editor — core tools run on-device, no upload, no signup, no watermark. Live at [bytpaper.bytellia.com](https://bytpaper.bytellia.com); `pdf.bytellia.com` redirects here.
 
-## Use it
+## Layout
 
-Open `index.html`, drop in one or more PDFs, reorder / rotate / delete pages, then click **Download merged PDF**.
+- `bytpaper/` — the Bytpaper app (React + Vite, prerendered tool pages). Cloudflare Worker `bytpaper` builds from this folder on pushes touching `bytpaper/*`.
+- Root `index.html` — legacy Web PDF demo, served by the `bytellia-pdf` redirect worker.
 
-## Coming next
+## Develop
 
-Split PDF, extract pages, compress PDF, PDF to image.
+```bash
+cd bytpaper
+npm install
+npm run dev
+npm test
+npm run build
+```
