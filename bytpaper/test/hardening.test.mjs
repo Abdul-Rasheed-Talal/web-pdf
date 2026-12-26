@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { PDFDocument, StandardFonts, degrees, PDFName } from 'pdf-lib';
 import { cropPages, getMetadata, setMetadata, stripMetadata, createBlankPdf, addHeaderFooter, extractPages } from '../src/lib/pdfOps.js';
 import { upsertRecent, createRecentsStore, memoryBackend, RECENT_LIMITS } from '../src/lib/recents.js';
+import { createAutosaveStore, memoryAutosaveBackend, AUTOSAVE_MAX_BYTES } from '../src/lib/autosave.js';
 
 async function makePdf(pages = 3, { rotatePage = -1, xmp = false } = {}) {
   const doc = await PDFDocument.create();
@@ -222,4 +223,28 @@ test('large document: 200-page PDF builds, stamps headers, crops, and extracts c
   });
   const sub = await extractPages(cropped, '1, 200');
   assert.equal((await PDFDocument.load(sub)).getPageCount(), 2);
+});
+
+test('autosave store: saves, restores, rejects oversize, and clears draft cleanly', async () => {
+  const store = createAutosaveStore(memoryAutosaveBackend(), 1024);
+  assert.equal(await store.load(), null);
+
+  const bytes = new Uint8Array([37, 80, 68, 70, 45, 49, 46, 55]);
+  const res = await store.save({ bytes, name: 'contract.pdf', tool: 'edit-text', page: 2, editCount: 3 });
+  assert.equal(res.saved, true);
+
+  const restored = await store.load();
+  assert.equal(restored.name, 'contract.pdf');
+  assert.equal(restored.tool, 'edit-text');
+  assert.equal(restored.page, 2);
+  assert.equal(restored.editCount, 3);
+  assert.deepEqual([...restored.bytes], [...bytes]);
+
+  const tooBig = await store.save({ bytes: new Uint8Array(2048), name: 'huge.pdf' });
+  assert.equal(tooBig.saved, false);
+  assert.match(tooBig.reason, /Save PDF/);
+
+  await store.clear();
+  assert.equal(await store.load(), null);
+  assert.equal(AUTOSAVE_MAX_BYTES, 50 * 1024 * 1024);
 });

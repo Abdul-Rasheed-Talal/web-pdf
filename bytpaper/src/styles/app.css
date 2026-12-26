@@ -274,10 +274,12 @@ input[type="range"] { width: 100%; min-height: 44px; accent-color: var(--signal-
   border: 1px solid var(--border); border-radius: var(--radius-lg);
   background: var(--surface); margin-bottom: var(--space-3);
 }
-.doc-meta-block { display: flex; flex-direction: column; min-width: 0; max-width: 220px; margin-right: var(--space-2); }
+.doc-meta-block { display: flex; flex-direction: column; min-width: 0; max-width: 280px; margin-right: var(--space-2); }
 .doc-name { font-weight: 600; font-size: var(--text-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .doc-stats { color: var(--muted); }
-.edit-pill { color: var(--signal-text); font-weight: 600; }
+.edit-pill { color: var(--text); font-weight: 600; }
+.autosave-pill { color: var(--muted); }
+.autosave-pill.saved { color: var(--signal-text); font-weight: 600; }
 .toolbar-group { display: flex; align-items: center; gap: var(--space-1); }
 .toolbar-end { margin-left: auto; }
 .page-jump { display: inline-flex; align-items: center; gap: 4px; }

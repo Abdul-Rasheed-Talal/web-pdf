@@ -211,25 +211,45 @@ function FormsPanel({ doc, replaceDoc, run, busy }) {
   const [scanError, setScanError] = useState('');
   const [values, setValues] = useState({});
   const [flatten, setFlatten] = useState(false);
+  const lastCommittedRef = useRef('');
+  const autoApplyRef = useRef(null);
 
   // Auto-detect form fields whenever a document is open.
   useEffect(() => {
     let live = true;
-    setFields(null);
     setScanError('');
-    setValues({});
-    if (!doc) return undefined;
+    if (!doc) { setFields(null); setValues({}); lastCommittedRef.current = ''; return undefined; }
     ops().then(({ listFormFields }) => listFormFields(doc.bytes))
       .then((found) => {
         if (!live) return;
+        const map = Object.fromEntries(found.map((f) => [f.name, f.value]));
         setFields(found);
-        setValues(Object.fromEntries(found.map((f) => [f.name, f.value])));
+        setValues(map);
+        lastCommittedRef.current = JSON.stringify(map);
       })
       .catch((e) => {
         if (live) setScanError(e?.message || 'Could not inspect form fields.');
       });
     return () => { live = false; };
   }, [doc]);
+
+  // Debounced auto-save for non-flattened form edits so typing updates the PDF live.
+  useEffect(() => {
+    clearTimeout(autoApplyRef.current);
+    if (!doc || !fields?.length || flatten || busy) return undefined;
+    const serialized = JSON.stringify(values);
+    if (!serialized || serialized === lastCommittedRef.current) return undefined;
+    autoApplyRef.current = setTimeout(() => {
+      ops().then(({ fillForm }) => fillForm(doc.bytes, values, { flatten: false }))
+        .then((out) => {
+          lastCommittedRef.current = serialized;
+          replaceDoc(out, doc.name.endsWith('-filled.pdf') ? doc.name : `${baseName(doc.name)}-filled.pdf`,
+            'Form changes auto-saved to PDF.');
+        })
+        .catch(() => { /* manual button surfaces any validation error */ });
+    }, 700);
+    return () => clearTimeout(autoApplyRef.current);
+  }, [values, doc, fields, flatten, busy, replaceDoc]);
 
   return (
     <>

@@ -245,7 +245,7 @@ const legal = [
     <h2>Analytics</h2>
     <p>This build includes no analytics on your documents: no filenames, content, or metadata are collected or transmitted.</p>
     <h2>Local storage</h2>
-    <p>Your light/dark theme preference is stored in localStorage. Recent files are <strong>off by default</strong>. Only if you enable "Remember recent files on this device" does Bytpaper store opened originals (up to 8 files, 25 MB each, 50 MB total) in this browser's IndexedDB. Turning the toggle off or pressing "Clear recents" deletes them immediately.</p>
+    <p>Your light/dark theme preference is stored in localStorage. While you edit a PDF (up to 50 MB), Bytpaper auto-saves your active draft locally in this browser's IndexedDB so an accidental reload does not lose your changes; closing the document deletes that local draft immediately. Recent files are <strong>off by default</strong>. Only if you enable "Remember recent files on this device" does Bytpaper store opened originals (up to 8 files, 25 MB each, 50 MB total) in this browser's IndexedDB. Nothing is ever uploaded or synced.</p>
     <h2>Contact</h2><p>Questions: <a href="mailto:hello@bytellia.com">hello@bytellia.com</a></p>
     </section></main>`,
   },

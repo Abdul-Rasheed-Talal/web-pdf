@@ -1,6 +1,7 @@
 import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { TOOLS, TOOL_CATEGORIES, toolById, toolsByCategory } from './lib/tools.js';
 import { recentsStore, RECENT_LIMITS } from './lib/recents.js';
+import { autosaveStore } from './lib/autosave.js';
 import { ops, download, baseName, fmtSize } from './lib/uiUtils.jsx';
 import { BrandMark, ToolIcon } from './components/Icons.jsx';
 
@@ -51,6 +52,7 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [editCount, setEditCount] = useState(0);
+  const [autoSaveState, setAutoSaveState] = useState({ status: 'idle', savedAt: null, note: '' });
   const [toast, setToast] = useState(null); // { id, msg, canUndo }
   const toastTimerRef = useRef(null);
 
@@ -107,6 +109,56 @@ export default function App() {
     setSelectedLine(null);
     setEditLinePreview(null);
   }, [page]);
+
+  // Restore any locally auto-saved draft on page reload so work is never lost.
+  useEffect(() => {
+    let live = true;
+    const store = autosaveStore();
+    if (!store) return undefined;
+    store.load().then((draft) => {
+      if (!live || !draft?.bytes?.length) return;
+      setDoc({ bytes: draft.bytes, name: draft.name });
+      if (toolById(draft.tool) && !new URLSearchParams(location.search).get('tool')) {
+        setTool(draft.tool);
+      }
+      setPage(draft.page || 0);
+      setEditCount(draft.editCount || 0);
+      setAutoSaveState({ status: 'saved', savedAt: draft.savedAt, note: '' });
+      const timeStr = new Date(draft.savedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      setNotice(`Restored auto-saved draft "${draft.name}" from ${timeStr} (stored on this device only). Close the document to clear it.`);
+    }).catch(() => { /* IndexedDB blocked in private mode */ });
+    return () => { live = false; };
+  }, []);
+
+  // Automatically save the active working PDF locally as soon as it changes.
+  useEffect(() => {
+    let cancelled = false;
+    const store = autosaveStore();
+    if (!doc?.bytes || !store) {
+      setAutoSaveState({ status: 'idle', savedAt: null, note: '' });
+      return undefined;
+    }
+    setAutoSaveState((prev) => ({ ...prev, status: 'saving' }));
+    store.save({
+      bytes: doc.bytes,
+      name: doc.name,
+      tool: toolRef.current,
+      page,
+      editCount,
+    }).then((res) => {
+      if (cancelled) return;
+      if (res.saved) {
+        setAutoSaveState({ status: 'saved', savedAt: res.savedAt, note: '' });
+      } else {
+        setAutoSaveState({ status: 'skipped', savedAt: null, note: res.reason });
+      }
+    }).catch(() => {
+      if (!cancelled) {
+        setAutoSaveState({ status: 'skipped', savedAt: null, note: 'Browser storage unavailable; use Save PDF.' });
+      }
+    });
+    return () => { cancelled = true; };
+  }, [doc, page, editCount]);
 
   const showToast = useCallback((msg, canUndo = false) => {
     clearTimeout(toastTimerRef.current);
@@ -617,7 +669,19 @@ export default function App() {
                   <span className="doc-name" title={doc.name}>{doc.name}</span>
                   <span className="mono doc-stats">
                     {fmtSize(doc.bytes.length)} | {pageCount || '...'}p
-                    {editCount > 0 && <span className="edit-pill"> | {editCount} edit{editCount > 1 ? 's' : ''} live</span>}
+                    {editCount > 0 && <span className="edit-pill"> | {editCount} edit{editCount > 1 ? 's' : ''}</span>}
+                    {autoSaveState.status === 'saving' && <span className="autosave-pill"> | Saving...</span>}
+                    {autoSaveState.status === 'saved' && (
+                      <span
+                        className="autosave-pill saved"
+                        title={autoSaveState.savedAt ? `Auto-saved locally at ${new Date(autoSaveState.savedAt).toLocaleTimeString()}` : 'Auto-saved in this browser'}
+                      >
+                        {' '}| Auto-saved
+                      </span>
+                    )}
+                    {autoSaveState.status === 'skipped' && (
+                      <span className="autosave-pill" title={autoSaveState.note}> | Download to save</span>
+                    )}
                   </span>
                 </div>
 
@@ -732,13 +796,16 @@ export default function App() {
                     type="button"
                     className="icon-btn hide-sm"
                     aria-label="Close document"
-                    title="Close document"
+                    title="Close document and clear local auto-save"
                     onClick={() => {
+                      autosaveStore()?.clear().catch(() => {});
                       setDoc(null);
                       setPageCount(0);
+                      setEditCount(0);
                       setExtraFiles([]);
                       setViewMode('canvas');
-                      succeed(remember ? 'Document closed. Opened originals stay in local recents until cleared.' : 'Document closed and cleared from tab memory.');
+                      setAutoSaveState({ status: 'idle', savedAt: null, note: '' });
+                      succeed(remember ? 'Document closed and auto-saved draft cleared. Opened originals stay in local recents until cleared.' : 'Document closed and auto-saved draft cleared from this browser.');
                     }}
                   >
                     <ToolIcon name="close" size={16} />
@@ -1012,7 +1079,20 @@ export default function App() {
                       Visual page grid
                     </button>
                     <button type="button" className="btn small" onClick={() => { fileInputRef.current?.click(); closeSheet(); }}>
-                      Open another PDF
+                      Open PDF
+                    </button>
+                    <button type="button" className="btn small" onClick={() => {
+                      autosaveStore()?.clear().catch(() => {});
+                      setDoc(null);
+                      setPageCount(0);
+                      setEditCount(0);
+                      setExtraFiles([]);
+                      setViewMode('canvas');
+                      setAutoSaveState({ status: 'idle', savedAt: null, note: '' });
+                      closeSheet();
+                      succeed('Document closed and auto-saved draft cleared.');
+                    }}>
+                      Close draft
                     </button>
                   </div>
                   {pageCount > 24 && (
