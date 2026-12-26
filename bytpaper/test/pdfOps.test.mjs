@@ -6,6 +6,9 @@ import {
   mergePdfs, extractPages, splitEvery, organizePages, rotatePages,
   parsePageSelection, addTextOverlay, annotate, listFormFields, fillForm,
   signPdf, compressBasic, imagesToPdf, watermarkAndNumbers, loadPdf, sha256Hex,
+  createBlankPdf, insertImage, addStamp, addShape, applyRasterizedRedaction,
+  addHeaderFooter, addBatesNumbers, insertBlankPage, duplicatePages,
+  insertPdfAt, reversePages,
 } from '../src/lib/pdfOps.js';
 import { protectPdf, unlockPdf } from '../src/lib/qpdf.js';
 
@@ -200,4 +203,109 @@ test('imagesToPdf + watermark/page numbers', async () => {
   const texts = await pageTexts(stamped);
   assert.match(texts[0], /DRAFT/);
   assert.match(texts[1], /2/);
+});
+
+test('createBlankPdf + page power ops (insertBlank, duplicate, insertPdfAt, reverse)', async () => {
+  const blank = await createBlankPdf({ pageCount: 2, preset: 'letter', landscape: true });
+  const bDoc = await PDFDocument.load(blank);
+  assert.equal(bDoc.getPageCount(), 2);
+  assert.equal(bDoc.getPage(0).getSize().width, 792);
+  await assert.rejects(() => createBlankPdf({ pageCount: 0 }), /between 1 and 100/);
+
+  const base = await makePdf('Base', 2);
+  const withBlank = await insertBlankPage(base, { afterIndex: 0 });
+  assert.equal((await PDFDocument.load(withBlank)).getPageCount(), 3);
+
+  const duped = await duplicatePages(base, [0]);
+  const dupTexts = await pageTexts(duped);
+  assert.equal(dupTexts.length, 3);
+  assert.match(dupTexts[0], /Base page 1/);
+  assert.match(dupTexts[1], /Base page 1/);
+
+  const spliced = await insertPdfAt(base, await makePdf('Mid', 1), 0);
+  const splTexts = await pageTexts(spliced);
+  assert.equal(splTexts.length, 3);
+  assert.match(splTexts[1], /Mid page 1/);
+
+  const rev = await reversePages(base);
+  const revTexts = await pageTexts(rev);
+  assert.match(revTexts[0], /Base page 2/);
+  assert.match(revTexts[1], /Base page 1/);
+});
+
+test('parsePageSelection: odd, even, all shortcuts', () => {
+  assert.deepEqual(parsePageSelection('all', 4), [0, 1, 2, 3]);
+  assert.deepEqual(parsePageSelection('odd', 5), [0, 2, 4]);
+  assert.deepEqual(parsePageSelection('even', 5), [1, 3]);
+  assert.throws(() => parsePageSelection('even', 1), /no even pages/);
+});
+
+test('shapes, stamps, image insert, and underline/strikeout annotations', async () => {
+  let bytes = await makePdf('Design', 1);
+  bytes = await insertImage(bytes, {
+    pageIndex: 0, imageBytes: PNG_1PX, imageType: 'png',
+    rect: { x: 0.1, y: 0.1, w: 0.2, h: 0.1 }, opacity: 0.8,
+  });
+  bytes = await addStamp(bytes, {
+    pageIndex: 0, text: 'APPROVED', subtext: '2026-12-26',
+    rect: { x: 0.6, y: 0.1, w: 0.3, h: 0.08 }, color: '#3F6212',
+  });
+  bytes = await addShape(bytes, {
+    pageIndex: 0, kind: 'arrow', rect: { x: 0.2, y: 0.3, w: 0.3, h: 0.1 },
+    strokeColor: '#0A0A0A', strokeWidth: 2,
+  });
+  bytes = await addShape(bytes, {
+    pageIndex: 0, kind: 'whiteout', rect: { x: 0.2, y: 0.45, w: 0.2, h: 0.05 },
+  });
+  bytes = await annotate(bytes, { kind: 'underline', rect: { x: 0.1, y: 0.1, w: 0.3, h: 0.03 } });
+  bytes = await annotate(bytes, { kind: 'strikeout', rect: { x: 0.1, y: 0.2, w: 0.3, h: 0.03 } });
+
+  const [text] = await pageTexts(bytes);
+  assert.match(text, /APPROVED/);
+  assert.match(text, /2026-12-26/);
+  const doc = await PDFDocument.load(bytes);
+  const annots = doc.getPage(0).node.lookup(PDFName.of('Annots'));
+  assert.equal(annots.size(), 2);
+  const subtypes = [];
+  for (let i = 0; i < annots.size(); i++) {
+    subtypes.push(doc.context.lookup(annots.get(i)).dict.lookup(PDFName.of('Subtype')).toString());
+  }
+  assert.deepEqual(subtypes.sort(), ['/StrikeOut', '/Underline']);
+});
+
+test('headers, footers, and Bates numbering', async () => {
+  const src = await makePdf('Brief', 2);
+  const hf = await addHeaderFooter(src, {
+    headerLeft: 'Confidential',
+    footerCenter: 'Page {page} of {total}',
+    footerRight: '{filename}',
+    filename: 'brief',
+  });
+  const hfTexts = await pageTexts(hf);
+  assert.match(hfTexts[0], /Confidential/);
+  assert.match(hfTexts[0], /Page 1 of 2/);
+  assert.match(hfTexts[1], /Page 2 of 2/);
+  assert.match(hfTexts[1], /brief/);
+
+  const bates = await addBatesNumbers(src, { prefix: 'CASE-', startAt: 42, digits: 5 });
+  const bTexts = await pageTexts(bates);
+  assert.match(bTexts[0], /CASE-00042/);
+  assert.match(bTexts[1], /CASE-00043/);
+});
+
+test('applyRasterizedRedaction permanently destroys text on redacted pages only', async () => {
+  const src = await makePdf('SecretSSN', 2);
+  const redacted = await applyRasterizedRedaction(src, [{ pageIndex: 0, pngBytes: PNG_1PX }]);
+  const texts = await pageTexts(redacted);
+  assert.equal(texts.length, 2);
+  assert.equal(texts[0].trim(), '', 'page 1 text stream completely removed');
+  assert.match(texts[1], /SecretSSN page 2/, 'unredacted page 2 text intact');
+});
+
+test('protectPdf with advisory permissions still enforces AES-256 open password', async () => {
+  const src = await makePdf('Locked', 1);
+  const enc = await protectPdf(src, 'pass1234', 'owner5678', { print: 'none', copy: false, modify: 'none' });
+  await assert.rejects(() => pdfjs.getDocument({ data: enc.slice() }).promise, (e) => e.name === 'PasswordException');
+  const opened = await pdfjs.getDocument({ data: enc.slice(), password: 'pass1234' }).promise;
+  assert.equal(opened.numPages, 1);
 });

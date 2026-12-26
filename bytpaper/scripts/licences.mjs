@@ -2,8 +2,9 @@
 // shipped tree (spec §8.4 — permissive only; GPL separate-process only).
 import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const root = new URL('../', import.meta.url).pathname;
+const root = fileURLToPath(new URL('../', import.meta.url));
 const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
 const banned = /\b(AGPL|GPL|LGPL|SSPL|BUSL)\b/i;
 let failed = false;

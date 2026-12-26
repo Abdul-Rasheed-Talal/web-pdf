@@ -1,8 +1,6 @@
-// Password protect / unlock via real qpdf compiled to WASM (AES-256, R=6).
-// pdf-lib has NO encryption and silently ignores password options — never
-// use it for this (T03 spike finding). This module is dynamically imported
-// only when the protect/unlock tool runs, so the 1.3 MB wasm never loads
-// for other tools.
+// Password protect and unlock via qpdf compiled to WASM (AES-256, R=6).
+// pdf-lib has no encryption API and silently ignores password options.
+// Dynamically imported only when protect or unlock runs.
 import { ERR, assertPdfHeader, assertSize } from './errors.js';
 
 let modulePromise = null;
@@ -16,7 +14,8 @@ async function getQpdf() {
         const wasmUrl = (await import('@neslinesli93/qpdf-wasm/dist/qpdf.wasm?url')).default;
         locateFile = () => wasmUrl;
       } else {
-        const path = new URL('../../node_modules/@neslinesli93/qpdf-wasm/dist/qpdf.wasm', import.meta.url).pathname;
+        const { fileURLToPath } = await import('node:url');
+        const path = fileURLToPath(new URL('../../node_modules/@neslinesli93/qpdf-wasm/dist/qpdf.wasm', import.meta.url));
         locateFile = () => path;
       }
       return createModule({ locateFile, noInitialRun: true });
@@ -37,10 +36,8 @@ async function runQpdf(bytes, args) {
   try {
     rc = qpdf.callMain([...args, '--', inPath, outPath]);
   } catch (e) {
-    // Emscripten throws ExitStatus for non-zero exits in some builds.
     rc = typeof e?.status === 'number' ? e.status : 2;
   }
-  // Emscripten may set process.exitCode in Node; the rc above is the truth.
   if (typeof process !== 'undefined') process.exitCode = 0;
   let out = null;
   try { out = qpdf.FS.readFile(outPath); } catch { /* no output produced */ }
@@ -49,20 +46,35 @@ async function runQpdf(bytes, args) {
   return { rc, out };
 }
 
-/** Encrypt with AES-256. Owner password defaults to the user password. */
-export async function protectPdf(bytes, userPassword, ownerPassword) {
+/**
+ * Encrypt with AES-256. Owner password defaults to the user password.
+ * Optional permissions object sets advisory print/extract/modify flags.
+ */
+export async function protectPdf(bytes, userPassword, ownerPassword, permissions = null) {
   if (!userPassword || userPassword.length < 4) {
-    throw new Error('Choose a password of at least 4 characters. Longer is stronger — there is no way to recover it if you forget it.');
+    throw new Error('Choose a password of at least 4 characters. Longer is stronger, and there is no way to recover it if you forget it.');
   }
   const owner = ownerPassword || userPassword;
-  const { rc, out } = await runQpdf(bytes, ['--encrypt', userPassword, owner, '256']);
+  const args = ['--encrypt', userPassword, owner, '256'];
+  if (permissions) {
+    if (permissions.print && ['none', 'low', 'full'].includes(permissions.print)) {
+      args.push(`--print=${permissions.print}`);
+    }
+    if (typeof permissions.copy === 'boolean') {
+      args.push(`--extract=${permissions.copy ? 'y' : 'n'}`);
+    }
+    if (permissions.modify && ['none', 'assembly', 'form', 'annotate', 'all'].includes(permissions.modify)) {
+      args.push(`--modify=${permissions.modify}`);
+    }
+  }
+  const { rc, out } = await runQpdf(bytes, args);
   if (rc !== 0 || !out?.length) {
-    throw ERR.corrupt('qpdf could not encrypt this file — it may already be encrypted or damaged');
+    throw ERR.corrupt('qpdf could not encrypt this file; it may already be encrypted or damaged');
   }
   return out;
 }
 
-/** Remove password protection. Requires the correct password — no cracking. */
+/** Remove password protection. Requires the correct password; no cracking. */
 export async function unlockPdf(bytes, password) {
   if (!password) throw new Error('Enter the current password for this PDF. Bytpaper can only remove protection when you know the password.');
   const { rc, out } = await runQpdf(bytes, [`--password=${password}`, '--decrypt']);

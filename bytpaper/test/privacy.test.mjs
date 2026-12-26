@@ -20,8 +20,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const root = new URL('../', import.meta.url).pathname;
+const root = fileURLToPath(new URL('../', import.meta.url));
 
 const ANALYTICS = [
   /googletagmanager\.com/i, /google-analytics\.com/i, /analytics\.google\.com/i,
@@ -43,7 +44,7 @@ function walk(dir, exts) {
 }
 
 const read = (path) => readFileSync(path, 'utf8');
-const rel = (path) => relative(root, path);
+const rel = (path) => relative(root, path).replaceAll('\\', '/');
 
 test('privacy: source has no analytics and no external network calls', () => {
   const files = [...walk(join(root, 'src'), ['.js', '.jsx', '.css']),

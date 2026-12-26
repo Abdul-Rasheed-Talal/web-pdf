@@ -25,7 +25,7 @@ import {
 } from './urdu/pdfwrite.js';
 
 export const URDU_ADD_TEXT_NOTE =
-  'Adds new Urdu/Arabic text on top of the page in Nastaliq — letters join correctly and ' +
+  'Adds new Urdu/Arabic text on top of the page in Nastaliq. Letters join correctly and ' +
   'digits or English inside the line keep their order. It does not edit text already on the page. ' +
   'A searchable text layer is included; how copy/paste orders Urdu can still vary between PDF ' +
   'readers, so check the downloaded file in the reader you will share it with.';
@@ -113,7 +113,7 @@ export async function addUrduTextOverlay(bytes, {
 } = {}) {
   if (!text?.trim()) throw new Error('Type the Urdu/Arabic text to add first.');
   if (String(text).length > MAX_CHARS) {
-    throw new Error(`That text is ${String(text).length} characters. Urdu add-text is limited to ${MAX_CHARS} characters at a time so the file does not balloon — add it in parts.`);
+    throw new Error(`That text is ${String(text).length} characters. Urdu add-text is limited to ${MAX_CHARS} characters at a time so the file does not balloon; add it in parts.`);
   }
   if (!fontBytes?.length) throw new Error('The Nastaliq font could not be loaded, so Urdu text was not added.');
   if (!latinFontBytes?.length) throw new Error('The Latin font for English/digits could not be loaded, so Urdu text was not added.');

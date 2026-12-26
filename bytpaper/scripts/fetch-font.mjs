@@ -11,6 +11,8 @@
 // Geist licence text ships at public/fonts/Geist-OFL.txt (committed).
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 
 const GEIST_COMMIT = 'd07fbc10040381664adb11ca590ba9402ee1914c';
 const FILES = [
@@ -36,12 +38,12 @@ const FILES = [
   },
 ];
 
-const dir = new URL('../public/fonts/', import.meta.url).pathname;
+const dir = fileURLToPath(new URL('../public/fonts/', import.meta.url));
 mkdirSync(dir, { recursive: true });
 const sha256 = (buf) => createHash('sha256').update(buf).digest('hex');
 
 for (const file of FILES) {
-  const dest = dir + file.name;
+  const dest = join(dir, file.name);
   if (existsSync(dest) && (!file.sha256 || sha256(readFileSync(dest)) === file.sha256)) {
     console.log(`${file.name} already present${file.sha256 ? ' (hash verified)' : ''}`);
     continue;

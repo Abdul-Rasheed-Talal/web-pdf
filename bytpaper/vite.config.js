@@ -16,7 +16,7 @@ export default defineConfig({
     emptyOutDir: true,
     chunkSizeWarningLimit: 1600,
     rollupOptions: {
-      input: { app: resolve(__dirname, 'app/index.html') },
+      input: { app: resolve(import.meta.dirname, 'app/index.html') },
       output: {
         // Keep heavy PDF engines in their own lazy chunks: they must never
         // land in the editor shell's initial download.

@@ -1,6 +1,5 @@
-// Typed, user-facing errors. Every failure path in Bytpaper must surface one
-// of these (or a plain Error with a clear message) — never silent failure,
-// never fake success.
+// Typed, user-facing errors. Every failure path surfaces a clear message
+// instead of failing silently or reporting fake success.
 export class BytpaperError extends Error {
   constructor(code, message) {
     super(message);
