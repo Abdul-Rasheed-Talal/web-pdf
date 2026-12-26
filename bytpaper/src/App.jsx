@@ -37,7 +37,10 @@ export default function App() {
   const [resolvedZoom, setResolvedZoom] = useState(1);
   const [viewMode, setViewMode] = useState('canvas'); // 'canvas' | 'grid'
   const [showThumbs, setShowThumbs] = useState(true);
-  const [railCollapsed, setRailCollapsed] = useState(false);
+  const [railCollapsed, setRailCollapsed] = useState(() => (
+    typeof window !== 'undefined' && window.innerWidth >= 768 && window.innerWidth < 960
+  ));
+  const [toolFilter, setToolFilter] = useState('');
 
   // Mobile / tablet drawers: null | 'tools' | 'options' | 'pages'
   const [sheet, setSheet] = useState(null);
@@ -432,32 +435,52 @@ export default function App() {
     ] : []),
   ];
 
-  const renderToolNav = (inSheet = false) => (
-    <div className="tool-groups">
-      {TOOL_CATEGORIES.map((cat) => (
-        <div key={cat.id} className="tool-group">
-          {(!railCollapsed || inSheet) && <h3 className="tool-group-label">{cat.label}</h3>}
-          {toolsByCategory(cat.id).map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              className="tool-btn"
-              title={railCollapsed && !inSheet ? t.name : undefined}
-              aria-label={t.name}
-              aria-current={tool === t.id ? 'true' : undefined}
-              onClick={() => {
-                selectTool(t.id);
-                if (inSheet) closeSheet();
-              }}
-            >
-              <ToolIcon name={t.id} size={18} />
-              {(!railCollapsed || inSheet) && <span className="tool-btn-label">{t.name}</span>}
-            </button>
-          ))}
-        </div>
-      ))}
-    </div>
-  );
+  const renderToolNav = (inSheet = false) => {
+    const q = inSheet ? toolFilter.trim().toLowerCase() : '';
+    return (
+      <div className="tool-groups">
+        {inSheet && (
+          <label className="field" style={{ marginTop: 0 }}>
+            <span className="sr-only">Filter PDF tools</span>
+            <input
+              type="search"
+              value={toolFilter}
+              onChange={(e) => setToolFilter(e.target.value)}
+              placeholder="Filter tools (e.g. redact, sign, crop)..."
+            />
+          </label>
+        )}
+        {TOOL_CATEGORIES.map((cat) => {
+          const list = toolsByCategory(cat.id).filter(
+            (t) => !q || `${t.name} ${t.shortDesc || ''}`.toLowerCase().includes(q)
+          );
+          if (!list.length) return null;
+          return (
+            <div key={cat.id} className="tool-group">
+              {(!railCollapsed || inSheet) && <h3 className="tool-group-label">{cat.label}</h3>}
+              {list.map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  className="tool-btn"
+                  title={railCollapsed && !inSheet ? t.name : undefined}
+                  aria-label={t.name}
+                  aria-current={tool === t.id ? 'true' : undefined}
+                  onClick={() => {
+                    selectTool(t.id);
+                    if (inSheet) { setToolFilter(''); closeSheet(); }
+                  }}
+                >
+                  <ToolIcon name={t.id} size={18} />
+                  {(!railCollapsed || inSheet) && <span className="tool-btn-label">{t.name}</span>}
+                </button>
+              ))}
+            </div>
+          );
+        })}
+      </div>
+    );
+  };
 
   return (
     <div className="app-shell">
